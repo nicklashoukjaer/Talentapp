@@ -1038,7 +1038,12 @@ class _OversigtTabState extends State<OversigtTab>
             .gte('start_tid', sinceIso).order('start_tid', ascending: true),
         // Polls (alle — lukkede filtreres client-side)
         supabase.from('polls')
-            .select('id, titel, beskrivelse, lukket_at, created_at, group_id, group_ids, created_by')
+            // 'type' SKAL med: uden den tror kortet at en tekstafstemning
+            // er en datoafstemning og forsøger at læse et klokkeslæt der
+            // ikke findes. Afstemnings-fanen hentede den; feedet gjorde
+            // ikke, og derfor var det kun her det gik galt.
+            .select('id, titel, beskrivelse, type, lukket_at, created_at, '
+                'group_id, group_ids, created_by')
             .order('created_at', ascending: false),
         // Profiles for count
         supabase.from('profiles').select('id'),
@@ -3435,6 +3440,15 @@ class _FeedPollCardState extends State<_FeedPollCard> {
     final hasAnyVoter = item.votersByOption.values
         .any((v) => v.yes.isNotEmpty || v.no.isNotEmpty);
 
+    // Er det en tekstafstemning? Feltet er sandheden, men hvis det ikke er
+    // hentet med, afgør DATA det: har ingen af svarmulighederne et
+    // tidspunkt, kan det umuligt være en datoafstemning. Kortet skal kunne
+    // tegne sig selv også når en forespørgsel glemmer en kolonne — før
+    // kastede det en fejl, og i release tegner Flutter bare en grå boks.
+    final erTekst = p['type'] == 'tekst' ||
+        (p['type'] == null &&
+            item.options.every((o) => o['option_tid'] == null));
+
     return Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3540,10 +3554,10 @@ class _FeedPollCardState extends State<_FeedPollCard> {
                 ],
                 const SizedBox(height: 14),
                 if (item.options.isEmpty)
-                  Text(p['type'] == 'tekst'
+                  Text(erTekst
                       ? 'Ingen svarmuligheder endnu'
                       : 'Ingen datoer endnu', style: theme.textTheme.bodySmall)
-                else if (p['type'] == 'tekst')
+                else if (erTekst)
                   ...item.options.map((o) {
                     final id = o['id'] as String;
                     final yes =
@@ -3570,7 +3584,11 @@ class _FeedPollCardState extends State<_FeedPollCard> {
                 else
                   ...item.options.map((o) {
                     final id  = o['id'] as String;
-                    final tid = DateTime.parse(o['option_tid'] as String).toLocal();
+                    // tryParse, ikke parse: én svarmulighed uden tidspunkt
+                    // må ikke kunne vælte hele kortet.
+                    final tid = DateTime.tryParse(
+                            o['option_tid'] as String? ?? '')
+                        ?.toLocal();
                     final lbl = o['beskrivelse'] as String?;
                     final my  = item.myVotes[id];
                     return Padding(
@@ -3587,8 +3605,12 @@ class _FeedPollCardState extends State<_FeedPollCard> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                    _fmtOption(tid,
-                                        heldags: _optionHeldags(o)),
+                                    tid == null
+                                        ? (lbl?.isNotEmpty ?? false)
+                                            ? lbl!
+                                            : 'Uden tidspunkt'
+                                        : _fmtOption(tid,
+                                            heldags: _optionHeldags(o)),
                                     style: theme.textTheme.bodyLarge?.copyWith(
                                         fontWeight: FontWeight.w600)),
                                 if (lbl != null && lbl.isNotEmpty)

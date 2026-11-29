@@ -224,7 +224,11 @@ class _RotationScreenState extends State<RotationScreen> {
           baner: _baner,
           tilstand: _tilstand,
           holdAf: widget.holdAf,
-          fastePar: _brugFastePar ? _fastePar : const {},
+          // Faste par er blevet Lunar-makkere: et stærkt ønske frem for
+          // en binding. Skærmen her bygges om i næste skridt; indtil da
+          // oversættes de par tavlen kender.
+          makkere: _brugFastePar ? 'lunar' : 'frit',
+          lunarMakkere: _lunarAf(_fastePar),
           kemi: _kemi,
           favoritter: _favoritter,
           sammenIDag: _spilletSammen,
@@ -236,6 +240,18 @@ class _RotationScreenState extends State<RotationScreen> {
 
   Opstilling _genererOpstilling({bool bevarLaaste = true}) =>
       fordel(_fordelingsInput(bevarLaaste: bevarLaaste));
+
+  /// Parnøgler → uid-til-makkere, begge retninger.
+  static Map<String, Set<String>> _lunarAf(Set<String> noegler) {
+    final ud = <String, Set<String>>{};
+    for (final n in noegler) {
+      final d = n.split('|');
+      if (d.length != 2) continue;
+      (ud[d[0]] ??= {}).add(d[1]);
+      (ud[d[1]] ??= {}).add(d[0]);
+    }
+    return ud;
+  }
 
   /// Genererer [antal] runder på én gang og gemmer dem.
   ///

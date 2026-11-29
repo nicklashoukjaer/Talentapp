@@ -53,14 +53,54 @@ class TavlePar {
   final List<TavleSpiller> spillere;
   final bool laast;
 
-  const TavlePar(this.spillere, {this.laast = false});
+  /// Står der venstre og højre på de to pladser?
+  ///
+  /// Når den er sand, er `spillere[0]` venstrespilleren og `spillere[1]`
+  /// højrespilleren. Rækkefølgen ER siden — der er ingen sideløbende
+  /// liste at komme i utakt med.
+  ///
+  /// Falsk for alle runder gemt før siderne fandtes. De tegnes som de
+  /// altid er blevet: to navne uden side, og uden en gul advarsel om en
+  /// placering ingen har valgt.
+  final bool medSide;
 
-  const TavlePar.tom() : spillere = const [], laast = false;
+  const TavlePar(this.spillere, {this.laast = false, this.medSide = false});
+
+  const TavlePar.tom()
+      : spillere = const [],
+        laast = false,
+        medSide = false;
+
+  /// Et par hvor siderne er kendt.
+  TavlePar.sider(TavleSpiller venstre, TavleSpiller hoejre,
+      {this.laast = false})
+      : spillere = [venstre, hoejre],
+        medSide = true;
 
   bool get erTom => spillere.isEmpty;
   bool get erHelt => spillere.length == 2;
 
-  TavlePar medLaas(bool v) => TavlePar(spillere, laast: v);
+  TavleSpiller? get venstre => medSide && erHelt ? spillere[0] : null;
+  TavleSpiller? get hoejre => medSide && erHelt ? spillere[1] : null;
+
+  /// ⇄ — bytter venstre og højre inde i parret. Makkerne er de samme;
+  /// det er kun pladserne der skifter.
+  TavlePar byttSide() => erHelt
+      ? TavlePar([spillere[1], spillere[0]], laast: laast, medSide: true)
+      : this;
+
+  /// Står spilleren i den side hun helst vil? `begge` og ukendt passer
+  /// altid — de har ikke bedt om noget bestemt.
+  bool staarForkert(TavleSpiller s) {
+    if (!medSide || !erHelt) return false;
+    final oenske = s.side;
+    if (oenske != 'venstre' && oenske != 'hoejre') return false;
+    final staar = spillere[0].id == s.id ? 'venstre' : 'hoejre';
+    return oenske != staar;
+  }
+
+  TavlePar medLaas(bool v) =>
+      TavlePar(spillere, laast: v, medSide: medSide);
 
   /// Nøglen til par-historik og stjerner. Sorteret, så (A,B) og (B,A) er
   /// samme par — præcis som `par_kemi` gemmer dem i databasen.
@@ -109,9 +149,10 @@ class Opstilling {
   Iterable<TavlePar> get parrene =>
       [for (final b in baner) ...[b.par1, b.par2]].where((p) => !p.erTom);
 
-  /// Alle par der er låst, som spiller-lister. Bruges når næste runde dannes.
-  List<List<TavleSpiller>> get laastePar =>
-      [for (final p in parrene) if (p.laast) p.spillere];
+  /// Alle låste par. Bruges når næste runde dannes — de følger med
+  /// uændret, siderne med.
+  List<TavlePar> get laastePar =>
+      [for (final p in parrene) if (p.laast) p];
 
   Opstilling medBaner(List<TavleBane> nye) =>
       Opstilling(baner: nye, baenk: baenk);
@@ -123,8 +164,13 @@ class Opstilling {
     if (a.id == b.id) return this;
     TavleSpiller skift(TavleSpiller s) =>
         s.id == a.id ? b : (s.id == b.id ? a : s);
-    TavlePar skiftPar(TavlePar p) =>
-        TavlePar([for (final s in p.spillere) skift(s)], laast: p.laast);
+    // medSide følger med: siden hører til PLADSEN, ikke til personen.
+    // Byttes to om, overtager hver den andens side — og står nu måske i
+    // den forkerte. Det må gerne; tavlen advarer, men spærrer ikke.
+    TavlePar skiftPar(TavlePar p) => TavlePar(
+        [for (final s in p.spillere) skift(s)],
+        laast: p.laast,
+        medSide: p.medSide);
     return Opstilling(
       baner: [
         for (final bane in baner)
@@ -143,6 +189,18 @@ class Opstilling {
             else
               b.medPar(parNr,
                   (parNr == 1 ? b.par1 : b.par2).medLaas(laast))
+        ],
+        baenk: baenk,
+      );
+
+  /// ⇄ — bytter venstre og højre i ét par.
+  Opstilling byttSide(int baneNr, int parNr) => Opstilling(
+        baner: [
+          for (final b in baner)
+            if (b.nr != baneNr)
+              b
+            else
+              b.medPar(parNr, (parNr == 1 ? b.par1 : b.par2).byttSide())
         ],
         baenk: baenk,
       );
@@ -207,20 +265,29 @@ class Opstilling {
   /// oversættes til database — alle skrivninger går herigennem.
   List<Map<String, dynamic>> tilRaekker(String roundId) {
     Map<String, dynamic> raekke(TavleSpiller s,
-            {int? bane, int? par, bool laast = false}) =>
+            {int? bane, int? par, bool laast = false, String? side}) =>
         {
           'round_id': roundId,
           'bane': bane,
           'par': par,
           'laast': laast,
+          'side': side,
           if (s.erGaest) 'guest_id': s.id else 'user_id': s.id,
         };
 
     return [
       for (final b in baner)
         for (final (i, p) in [b.par1, b.par2].indexed)
-          for (final s in p.spillere)
-            raekke(s, bane: b.nr, par: i + 1, laast: p.laast),
+          for (final (j, s) in p.spillere.indexed)
+            raekke(s,
+                bane: b.nr,
+                par: i + 1,
+                laast: p.laast,
+                // Kun når parret VED hvad siderne er. Et par uden side
+                // får null, som de gamle runder har, frem for et gæt.
+                side: p.medSide && p.erHelt
+                    ? (j == 0 ? 'venstre' : 'hoejre')
+                    : null),
       // Bænken får bane og par som null. Databasen tillader det først fra
       // fase 2, og indtil da er listen altid tom.
       for (final s in baenk) raekke(s),
@@ -236,7 +303,7 @@ class Opstilling {
     List<Map<String, dynamic>> rows,
     Map<String, TavleSpiller> kendte,
   ) {
-    final baner = <int, Map<int, List<TavleSpiller>>>{};
+    final baner = <int, Map<int, List<({TavleSpiller sp, String? side})>>>{};
     final laast = <String, bool>{};
     final baenk = <TavleSpiller>[];
 
@@ -251,8 +318,23 @@ class Opstilling {
         baenk.add(sp);
         continue;
       }
-      ((baner[b] ??= {})[p] ??= []).add(sp);
+      ((baner[b] ??= {})[p] ??= [])
+          .add((sp: sp, side: r['side'] as String?));
       if (r['laast'] == true) laast['$b-$p'] = true;
+    }
+
+    /// Rækkerne kommer i den rækkefølge databasen har dem. Er siderne
+    /// gemt, er det DEM der bestemmer hvem der står først — ellers kunne
+    /// et par bytte plads af sig selv mellem to indlæsninger.
+    TavlePar byg(List<({TavleSpiller sp, String? side})> raa, bool l) {
+      if (raa.isEmpty) return TavlePar(const [], laast: l);
+      final v = raa.where((x) => x.side == 'venstre').toList();
+      final h = raa.where((x) => x.side == 'hoejre').toList();
+      if (raa.length == 2 && v.length == 1 && h.length == 1) {
+        return TavlePar.sider(v.first.sp, h.first.sp, laast: l);
+      }
+      // Mangler eller halve sider: tegn parret som før, uden side.
+      return TavlePar([for (final x in raa) x.sp], laast: l);
     }
 
     return Opstilling(
@@ -260,10 +342,8 @@ class Opstilling {
         for (final nr in baner.keys.toList()..sort())
           TavleBane(
             nr,
-            TavlePar(baner[nr]?[1] ?? const [],
-                laast: laast['$nr-1'] ?? false),
-            TavlePar(baner[nr]?[2] ?? const [],
-                laast: laast['$nr-2'] ?? false),
+            byg(baner[nr]?[1] ?? const [], laast['$nr-1'] ?? false),
+            byg(baner[nr]?[2] ?? const [], laast['$nr-2'] ?? false),
           )
       ],
       baenk: baenk,

@@ -159,6 +159,50 @@ class Opstilling {
         baenk: baenk,
       );
 
+  /// Retter en opstilling så hver bane har to HELE par.
+  ///
+  /// Nødvendig fordi databasen indeholder runder fra før reglen fandtes:
+  /// fordelingen kunne dengang lægge den overskydende spiller ind som et
+  /// par med én mand, og tavlen tegnede den troligt sådan igen hver gang
+  /// runden blev åbnet. Det er den visning der blev set.
+  ///
+  /// Spillere i et ufuldstændigt par — og på en bane uden modstandere —
+  /// flyttes til bænken, hvor de hører til. Tre personer kan ikke spille
+  /// en padelkamp.
+  ///
+  /// Der skrives IKKE til databasen her. Historikken står som den stod;
+  /// først når træneren ændrer noget i runden, gemmes den rettede udgave.
+  Opstilling ryddet() {
+    final tilBaenk = <TavleSpiller>[];
+    final hele = <TavleBane>[];
+
+    for (final b in baner) {
+      // Et par med 0 eller 1 spiller er ikke et par.
+      final p1 = b.par1.erHelt ? b.par1 : null;
+      final p2 = b.par2.erHelt ? b.par2 : null;
+      if (!b.par1.erHelt) tilBaenk.addAll(b.par1.spillere);
+      if (!b.par2.erHelt) tilBaenk.addAll(b.par2.spillere);
+
+      if (p1 != null && p2 != null) {
+        hele.add(b);
+      } else {
+        // Banen mangler en modstander. De tilbageværende kan ikke spille
+        // en kamp alene, så de venter med de øvrige.
+        tilBaenk.addAll((p1 ?? p2)?.spillere ?? const []);
+      }
+    }
+
+    if (tilBaenk.isEmpty) return this;
+
+    // Banerne nummereres om, så der ikke står et hul i rækken.
+    return Opstilling(
+      baner: [
+        for (final (i, b) in hele.indexed) TavleBane(i + 1, b.par1, b.par2)
+      ],
+      baenk: [...baenk, ...tilBaenk],
+    );
+  }
+
   /// Rækkerne til `training_round_slots`. Det ENESTE sted opstillingen
   /// oversættes til database — alle skrivninger går herigennem.
   List<Map<String, dynamic>> tilRaekker(String roundId) {

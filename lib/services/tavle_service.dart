@@ -507,8 +507,12 @@ class TavleService {
           slutterAt: r['slutter_at'] == null
               ? null
               : DateTime.parse(r['slutter_at'] as String).toLocal(),
+          // ryddet(): gamle runder kan indeholde et par med én spiller,
+          // fra før reglen om hele par fandtes.
           opstilling: Opstilling.fraRaekker(
-              slots.where((s) => s['round_id'] == r['id']).toList(), kendte),
+                  slots.where((s) => s['round_id'] == r['id']).toList(),
+                  kendte)
+              .ryddet(),
         )
     ];
   }
@@ -582,7 +586,8 @@ class TavleService {
         .select('bane, par, user_id, guest_id, laast')
         .eq('round_id', roundId)
         .order('bane', ascending: true) as List);
-    return Opstilling.fraRaekker(rows, {for (final s in spillere) s.id: s});
+    return Opstilling.fraRaekker(rows, {for (final s in spillere) s.id: s})
+        .ryddet();
   }
 
   // ── Spillerens egen visning ────────────────────────────────────────────
@@ -662,14 +667,25 @@ class TavleService {
           navne[(s['user_id'] ?? s['guest_id']) as String? ?? ''];
 
       final paaBanen = mine.where((s) => s['bane'] == bane);
+      final makker = paaBanen
+          .where((s) => s['par'] == par && s['user_id'] != uid)
+          .map(navnFor)
+          .firstWhere((x) => x != null, orElse: () => null);
+
+      // Ingen makker = intet gyldigt par. Runder fra før reglen om hele
+      // par kunne have én mand alene på en bane; spilleren skal se det
+      // samme som træneren gør — at de venter — frem for en bane de ikke
+      // kan spille på.
+      if (makker == null) {
+        ud.add(SpillerRunde(nr: nr, slutterAt: slut));
+        continue;
+      }
+
       ud.add(SpillerRunde(
         nr: nr,
         bane: bane,
         slutterAt: slut,
-        makker: paaBanen
-            .where((s) => s['par'] == par && s['user_id'] != uid)
-            .map(navnFor)
-            .firstWhere((x) => x != null, orElse: () => null),
+        makker: makker,
         modstandere: [
           for (final s in paaBanen.where((s) => s['par'] != par))
             if (navnFor(s) != null) navnFor(s)!

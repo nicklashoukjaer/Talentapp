@@ -262,6 +262,42 @@ void main() {
       expect(op.baner[0].par1.spillere.map((s) => s.id), ['a', 'b']);
     });
 
+    // Databasen indeholder runder fra før reglen om hele par. De skal
+    // rettes ved indlæsning, ikke tegnes som de står.
+    test('ryddet() flytter en enlig spiller til bænken', () {
+      final op = Opstilling(baner: [
+        TavleBane(1, TavlePar([sp('a'), sp('b')]), TavlePar([sp('c'), sp('d')])),
+        TavleBane(2, TavlePar([sp('e')]), TavlePar([sp('f'), sp('g')])),
+      ]);
+      final r = op.ryddet();
+      // Bane 2 kan ikke spilles: e stod alene, og f+g har ingen modstander.
+      expect(r.baner.length, 1);
+      expect(r.baner[0].par1.spillere.length, 2);
+      expect(r.baner[0].par2.spillere.length, 2);
+      expect(r.baenk.map((s) => s.id).toSet(), {'e', 'f', 'g'});
+      expect(r.alle.length, 7, reason: 'ingen må forsvinde');
+    });
+
+    test('ryddet() rører ikke en opstilling der allerede er hel', () {
+      final op = Opstilling(
+        baner: [
+          TavleBane(1, TavlePar([sp('a'), sp('b')]), TavlePar([sp('c'), sp('d')]))
+        ],
+        baenk: [sp('e')],
+      );
+      expect(identical(op.ryddet(), op), isTrue);
+    });
+
+    test('ryddet() nummererer banerne om uden huller', () {
+      final op = Opstilling(baner: [
+        TavleBane(1, TavlePar([sp('a')]), TavlePar([sp('b'), sp('c')])),
+        TavleBane(2, TavlePar([sp('d'), sp('e')]), TavlePar([sp('f'), sp('g')])),
+      ]);
+      final r = op.ryddet();
+      expect(r.baner.length, 1);
+      expect(r.baner[0].nr, 1, reason: 'må ikke stadig hedde bane 2');
+    });
+
     test('bænken serialiseres med tom bane og par', () {
       final op = Opstilling(
         baner: [

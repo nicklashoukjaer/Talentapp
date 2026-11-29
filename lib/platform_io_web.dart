@@ -9,6 +9,11 @@ String? platformStorageGet(String key) => html.window.localStorage[key];
 void platformStorageSet(String key, String value) =>
     html.window.localStorage[key] = value;
 
+/// Genindlæser siden. Eneste måde at komme videre på når en widget er
+/// gået ned: træet kan ikke bygges om indefra fra en ErrorWidget.
+bool get platformKanGenindlaese => true;
+void platformReload() => html.window.location.reload();
+
 /// Triggers a browser download of [content] as a file named [filename].
 void platformDownloadText(String filename, String mime, String content) {
   final bytes = utf8.encode(content);

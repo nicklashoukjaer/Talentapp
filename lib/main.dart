@@ -5,7 +5,7 @@ import 'dart:math';
 import 'platform_io.dart';
 
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -16,6 +16,7 @@ import 'package:onesignal_flutter/onesignal_flutter.dart';
 
 part 'core/theme.dart';
 part 'core/utils.dart';
+part 'core/fejl_widget.dart';
 part 'core/responsive.dart';
 part 'services/supabase_service.dart';
 part 'services/cache_service.dart';
@@ -64,6 +65,9 @@ String? pendingInvite;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Før alt andet: en widget der går ned må aldrig blive til en anonym
+  // grå flade. Sættes her, så den også dækker opstarten.
+  opsaetFejlVisning();
   // Fang recovery-linket før SDK'et behandler og rydder URL'en.
   pendingPasswordRecovery = Uri.base.fragment.contains('type=recovery');
   // Invitations-link: .../?invite=<token>. Gemmes så det overlever at

@@ -234,7 +234,13 @@ og det kan ikke trækkes tilbage.
 **Ingen sæsonarkivering i bødekassen.** Ranglisten viser hele historikken.
 Periodeopgørelsen dækker delvist behovet, men bøder nulstilles aldrig.
 
-**Næsten ingen tests.** Kun fordelingen i tavlen er dækket (15 stk.). Resten afprøves manuelt og med rollback-forespørgsler. Se afsnit 5.
+**En widget der går ned bliver til et fejlkort**, ikke Flutters anonyme
+grå flade. `ErrorWidget.builder` sættes i `main()` og tegner "Noget gik
+galt her" med en genindlæs-knap i appens eget udtryk — og skriver altid
+fejlen til konsollen, som release ellers tier om. Et lille felt får kun
+et advarselstegn, så et nedbrudt mærke ikke sprænger layoutet.
+
+**Næsten ingen tests.** Kun fordelingen i tavlen og fejlvisningen er dækket (28 stk.). Resten afprøves manuelt og med rollback-forespørgsler. Se afsnit 5.
 
 ---
 

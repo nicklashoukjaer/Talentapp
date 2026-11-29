@@ -9,6 +9,11 @@ String? platformStorageGet(String key) => _memoryStorage[key];
 void platformStorageSet(String key, String value) =>
     _memoryStorage[key] = value;
 
+/// Ingen side at genindlæse i den native app. Fejlkortet skjuler derfor
+/// sin knap dér, frem for at tilbyde noget der ikke virker.
+bool get platformKanGenindlaese => false;
+void platformReload() {}
+
 void platformDownloadText(String filename, String mime, String content) {
   // No-op on non-web. TODO: implement with share_plus / path_provider.
 }

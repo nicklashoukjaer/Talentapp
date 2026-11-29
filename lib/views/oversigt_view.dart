@@ -2444,11 +2444,7 @@ Future<void> aabnTavle(
     return;
   }
   await Navigator.of(context).push(MaterialPageRoute(
-    builder: (_) => RotationScreen(
-      training: training,
-      spillere: d.spillere,
-      holdAf: d.holdAf,
-    ),
+    builder: (_) => RotationScreen(training: training, deltagere: d),
   ));
 }
 

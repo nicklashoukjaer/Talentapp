@@ -21,21 +21,33 @@ class TavleOpsaetning {
   final int minutter;
   final int baner;
 
-  /// Skal holdets faste par holdes sammen i denne træning? Gælder én
-  /// træning, ikke holdet — derfor står den her og ikke på parret.
+  /// `lunar` = makkeren vælges blandt spillerens Lunar-makkere.
+  /// `frit` = alle kan spille med alle.
+  final String makkere;
+
+  /// Den gamle kontakt for faste par. Læses stadig, så en tavle gemt før
+  /// Lunar-makkerne kan åbnes uden at miste valget, men skrives ikke mere.
   final bool brugFastePar;
 
   /// Rundenummeret der afvikles lige nu. Null = den højeste.
   final int? aktivRunde;
+
+  /// Hvornår planen blev sendt til holdet. Null = kladde.
+  final DateTime? planSendtAt;
 
   const TavleOpsaetning({
     this.tilstand = 'mixet',
     this.afvikling = 'manuel',
     this.minutter = 15,
     this.baner = 2,
+    this.makkere = 'lunar',
     this.brugFastePar = true,
     this.aktivRunde,
+    this.planSendtAt,
   });
+
+  bool get erLunar => makkere == 'lunar';
+  bool get planErSendt => planSendtAt != null;
 
   factory TavleOpsaetning.fraRaekke(Map<String, dynamic>? m) => m == null
       ? const TavleOpsaetning()
@@ -44,9 +56,35 @@ class TavleOpsaetning {
           afvikling: m['afvikling'] as String? ?? 'manuel',
           minutter: (m['minutter'] as num?)?.toInt() ?? 15,
           baner: (m['baner'] as num?)?.toInt() ?? 2,
+          // En tavle fra før Lunar-makkerne havde kun kontakten for faste
+          // par. Stod den slået fra, var ønsket "bland frit" — og det er
+          // netop hvad 'frit' betyder nu.
+          makkere: m['makkere'] as String? ??
+              ((m['brug_faste_par'] as bool? ?? true) ? 'lunar' : 'frit'),
           brugFastePar: m['brug_faste_par'] as bool? ?? true,
           aktivRunde: (m['aktiv_runde'] as num?)?.toInt(),
+          planSendtAt: m['plan_sendt_at'] == null
+              ? null
+              : DateTime.parse(m['plan_sendt_at'] as String).toLocal(),
         );
+
+  TavleOpsaetning kopiMed({
+    String? afvikling,
+    int? minutter,
+    int? baner,
+    String? makkere,
+    int? aktivRunde,
+  }) =>
+      TavleOpsaetning(
+        tilstand: tilstand,
+        afvikling: afvikling ?? this.afvikling,
+        minutter: minutter ?? this.minutter,
+        baner: baner ?? this.baner,
+        makkere: makkere ?? this.makkere,
+        brugFastePar: brugFastePar,
+        aktivRunde: aktivRunde ?? this.aktivRunde,
+        planSendtAt: planSendtAt,
+      );
 }
 
 /// Alt tavlen skal bruge for at tegne sig selv første gang.
@@ -62,8 +100,8 @@ class TavleStart {
   /// Par der allerede har spillet sammen i DENNE træning.
   final Set<String> spilletSammen;
 
-  /// Faste par for begivenhedens hold. Bindende i fordelingen.
-  final Set<String> fastePar;
+  /// uid → spillerens Lunar-makkere på begivenhedens hold. Gensidigt.
+  final Map<String, Set<String>> lunarMakkere;
 
   /// uid → [førstevalg, andetvalg] fra spillernes egne profiler.
   final Map<String, List<String>> favoritter;
@@ -93,7 +131,7 @@ class TavleStart {
     required this.slutterAt,
     required this.kemi,
     required this.spilletSammen,
-    this.fastePar = const {},
+    this.lunarMakkere = const {},
     this.favoritter = const {},
     this.historik = const {},
     this.runderSpillet = const {},
@@ -107,10 +145,26 @@ class TavleStart {
 class TavleDeltagere {
   final List<TavleSpiller> spillere;
 
-  /// uid → holdnavn. Bruges af "Opdelt efter hold".
+  /// uid → holdnavn. Bruges af holdvis tilstand og af holdmærkerne.
   final Map<String, String> holdAf;
 
-  const TavleDeltagere(this.spillere, this.holdAf);
+  /// holdnavn → farve fra databasen. Mærkerne bruger holdets EGEN farve,
+  /// så T1 og T2 har samme kulør på tavlen som i resten af appen.
+  final Map<String, String?> holdFarve;
+
+  const TavleDeltagere(this.spillere, this.holdAf,
+      {this.holdFarve = const {}});
+
+  /// Hvem er med som afløser?
+  ///
+  /// Afløser er ikke en registrering på spilleren — den findes ikke i
+  /// basen. Det er en ROLLE i dagens træning: enten en gæst uden konto,
+  /// eller et medlem der ikke hører til et af begivenhedens hold. Derfor
+  /// udregnes den her frem for at blive læst.
+  Set<String> get afloesere => {
+        for (final s in spillere)
+          if (s.erGaest || holdAf[s.id] == null) s.id
+      };
 }
 
 /// En runde på trænerens tavle, med sin egen opstilling og version.
@@ -125,13 +179,21 @@ class TavleRunde {
   final int version;
   final DateTime? slutterAt;
 
+  /// `blandet` eller `holdvis`. Står på RUNDEN, ikke på tavlen: det er
+  /// runde for runde det er interessant — øv opstillingerne i runde 1,
+  /// bland holdene i runde 2.
+  final String tilstand;
+
   const TavleRunde({
     required this.id,
     required this.nr,
     required this.opstilling,
     this.version = 1,
     this.slutterAt,
+    this.tilstand = 'blandet',
   });
+
+  bool get erHoldvis => tilstand == 'holdvis';
 
   TavleRunde medOpstilling(Opstilling o, {int? version}) => TavleRunde(
         id: id,
@@ -139,6 +201,16 @@ class TavleRunde {
         opstilling: o,
         version: version ?? this.version,
         slutterAt: slutterAt,
+        tilstand: tilstand,
+      );
+
+  TavleRunde medTilstand(String t) => TavleRunde(
+        id: id,
+        nr: nr,
+        opstilling: opstilling,
+        version: version,
+        slutterAt: slutterAt,
+        tilstand: t,
       );
 }
 
@@ -227,29 +299,42 @@ class TavleService {
       ]);
     }
 
-    return TavleDeltagere(spillere, await hentHoldAf(training));
+    final hold = await hentHold(training);
+    return TavleDeltagere(spillere, hold.holdAf, holdFarve: hold.farver);
   }
 
   /// uid → holdnavn for de hold begivenheden hører til.
   static Future<Map<String, String>> hentHoldAf(
-      Map<String, dynamic> training) async {
+          Map<String, dynamic> training) async =>
+      (await hentHold(training)).holdAf;
+
+  /// Holdene bag begivenheden: hvem hører til hvilket, og hvilken farve
+  /// har det.
+  static Future<({Map<String, String> holdAf, Map<String, String?> farver})>
+      hentHold(Map<String, dynamic> training) async {
     final gids = _trainingGroupIds(training);
-    if (gids.isEmpty) return const {};
+    if (gids.isEmpty) {
+      return (holdAf: const <String, String>{}, farver: const <String, String?>{});
+    }
     try {
       final rows = List<Map<String, dynamic>>.from(await supabase
           .from('group_members')
-          .select('user_id, groups!inner(navn)')
+          .select('user_id, groups!inner(navn, farve)')
           .inFilter('group_id', gids) as List);
-      return {
-        for (final r in rows)
-          if (r['groups'] is Map)
-            r['user_id'] as String:
-                (r['groups'] as Map)['navn'] as String? ?? '?'
-      };
+      final holdAf = <String, String>{};
+      final farver = <String, String?>{};
+      for (final r in rows) {
+        if (r['groups'] is! Map) continue;
+        final g = r['groups'] as Map;
+        final navn = g['navn'] as String? ?? '?';
+        holdAf[r['user_id'] as String] = navn;
+        farver[navn] = g['farve'] as String?;
+      }
+      return (holdAf: holdAf, farver: farver);
     } catch (_) {
-      // Holdnavne er pynt i "Opdelt efter hold". Tavlen skal kunne åbne
+      // Holdnavne er pynt i holdvis tilstand. Tavlen skal kunne åbne
       // uden dem.
-      return const {};
+      return (holdAf: const <String, String>{}, farver: const <String, String?>{});
     }
   }
 
@@ -280,7 +365,8 @@ class TavleService {
     // en fælles type her.
     final board = await supabase
         .from('training_boards')
-        .select()
+        .select('tilstand, afvikling, minutter, baner, makkere, '
+            'brug_faste_par, aktiv_runde, plan_sendt_at')
         .eq('training_id', trainingId)
         .maybeSingle();
 
@@ -309,7 +395,7 @@ class TavleService {
           parNoegle(k['spiller_lav'] as String, k['spiller_hoej'] as String)
       },
       spilletSammen: await hentSpilletSammen(trainingId),
-      fastePar: await hentFastePar(gruppeIds),
+      lunarMakkere: await hentLunarMakkere(gruppeIds),
       favoritter: await hentFavoritter(
           [for (final d in deltagere) if (!d.erGaest) d.id]),
       historik: await hentHistorik(),
@@ -320,47 +406,97 @@ class TavleService {
     );
   }
 
-  // ── Faste par ──────────────────────────────────────────────────────────
+  // ── Lunar-makkere ──────────────────────────────────────────────────────
+  //
+  // Afløser faste par. Forholdet er gensidigt og gemmes én gang, sorteret,
+  // så (A,B) og (B,A) er samme række — men LÆSES i begge retninger, for
+  // fordelingen spørger "hvem er As makkere?" uanset hvilken vej rækken
+  // står.
 
-  /// Faste par for de angivne hold, som sorterede nøgler.
-  static Future<Set<String>> hentFastePar(List<String> gruppeIds) async {
-    if (gruppeIds.isEmpty) return {};
-    final rows = List<Map<String, dynamic>>.from(await supabase
-        .from('faste_par')
-        .select('spiller_lav, spiller_hoej')
-        .inFilter('group_id', gruppeIds)
-        .eq('aktiv', true) as List);
-    return {
-      for (final r in rows)
-        parNoegle(r['spiller_lav'] as String, r['spiller_hoej'] as String)
-    };
+  /// uid → spillerens Lunar-makkere på de angivne hold.
+  static Future<Map<String, Set<String>>> hentLunarMakkere(
+      List<String> gruppeIds) async {
+    if (gruppeIds.isEmpty) return const {};
+    try {
+      final rows = List<Map<String, dynamic>>.from(await supabase
+          .from('lunar_makkere')
+          .select('spiller_lav, spiller_hoej')
+          .inFilter('group_id', gruppeIds) as List);
+      final ud = <String, Set<String>>{};
+      for (final r in rows) {
+        final a = r['spiller_lav'] as String, b = r['spiller_hoej'] as String;
+        (ud[a] ??= {}).add(b);
+        (ud[b] ??= {}).add(a);
+      }
+      return ud;
+    } catch (_) {
+      // Makkerne er et blødt signal. Kan de ikke hentes, fordeles der
+      // uden dem frem for at tavlen ikke kan åbne.
+      return const {};
+    }
   }
 
-  /// Faste par med navne, til administrationen.
-  static Future<List<Map<String, dynamic>>> hentFastePerHold(
+  /// Rækkerne som de står, til redigeringsskærmen.
+  static Future<List<Map<String, dynamic>>> hentLunarPerHold(
       List<String> gruppeIds) async {
     if (gruppeIds.isEmpty) return const [];
     return List<Map<String, dynamic>>.from(await supabase
-        .from('faste_par')
-        .select('group_id, spiller_lav, spiller_hoej, navn, aktiv')
+        .from('lunar_makkere')
+        .select('group_id, spiller_lav, spiller_hoej')
         .inFilter('group_id', gruppeIds) as List);
   }
 
-  static Future<void> gemFastPar(
-      String groupId, String a, String b, {String? navn}) async {
-    await supabase.from('faste_par').upsert({
+  /// Alle medlemmer af de angivne hold — ikke kun de tilmeldte.
+  ///
+  /// Lunar-makkere sættes op én gang pr. spiller, ikke pr. træning, så
+  /// redigeringen skal kunne nå dem der ikke er med i aften.
+  static Future<Map<String, List<TavleSpiller>>> hentHoldMedlemmer(
+      List<String> gruppeIds) async {
+    if (gruppeIds.isEmpty) return const {};
+    final rows = List<Map<String, dynamic>>.from(await supabase
+        .from('group_members')
+        .select('group_id, user_id, profiles!inner(navn, spiller_side)')
+        .inFilter('group_id', gruppeIds) as List);
+    final ud = <String, List<TavleSpiller>>{};
+    for (final r in rows) {
+      if (r['profiles'] is! Map) continue;
+      final p = r['profiles'] as Map;
+      (ud[r['group_id'] as String] ??= []).add(TavleSpiller(
+        id: r['user_id'] as String,
+        navn: p['navn'] as String? ?? '?',
+        side: p['spiller_side'] as String?,
+      ));
+    }
+    for (final liste in ud.values) {
+      liste.sort((a, b) => a.navn.compareTo(b.navn));
+    }
+    return ud;
+  }
+
+  /// Holdenes navne og farver, slået op direkte på id.
+  static Future<List<Map<String, dynamic>>> hentHoldNavne(
+      List<String> gruppeIds) async {
+    if (gruppeIds.isEmpty) return const [];
+    return List<Map<String, dynamic>>.from(await supabase
+        .from('groups')
+        .select('id, navn, farve')
+        .inFilter('id', gruppeIds)
+        .order('navn') as List);
+  }
+
+  static Future<void> gemLunarMakker(String groupId, String a, String b) async {
+    await supabase.from('lunar_makkere').upsert({
       'group_id': groupId,
       'spiller_lav': a.compareTo(b) < 0 ? a : b,
       'spiller_hoej': a.compareTo(b) < 0 ? b : a,
-      if (navn != null && navn.trim().isNotEmpty) 'navn': navn.trim(),
-      'aktiv': true,
       'oprettet_af': supabase.auth.currentUser?.id,
     });
   }
 
-  static Future<void> sletFastPar(String groupId, String a, String b) async {
+  static Future<void> sletLunarMakker(
+      String groupId, String a, String b) async {
     await supabase
-        .from('faste_par')
+        .from('lunar_makkere')
         .delete()
         .eq('group_id', groupId)
         .eq('spiller_lav', a.compareTo(b) < 0 ? a : b)
@@ -486,14 +622,14 @@ class TavleService {
       String trainingId, List<TavleSpiller> spillere) async {
     final runder = List<Map<String, dynamic>>.from(await supabase
         .from('training_rounds')
-        .select('id, nr, version, slutter_at')
+        .select('id, nr, version, slutter_at, tilstand')
         .eq('training_id', trainingId)
         .order('nr', ascending: true) as List);
     if (runder.isEmpty) return const [];
 
     final slots = List<Map<String, dynamic>>.from(await supabase
         .from('training_round_slots')
-        .select('round_id, bane, par, user_id, guest_id, laast')
+        .select('round_id, bane, par, user_id, guest_id, laast, side')
         .inFilter('round_id', [for (final r in runder) r['id'] as String])
         as List);
 
@@ -504,6 +640,7 @@ class TavleService {
           id: r['id'] as String,
           nr: (r['nr'] as num).toInt(),
           version: (r['version'] as num?)?.toInt() ?? 1,
+          tilstand: r['tilstand'] as String? ?? 'blandet',
           slutterAt: r['slutter_at'] == null
               ? null
               : DateTime.parse(r['slutter_at'] as String).toLocal(),
@@ -525,18 +662,25 @@ class TavleService {
     required String trainingId,
     required int foersteNr,
     required List<Opstilling> opstillinger,
+    List<String> tilstande = const [],
+    bool startFoerste = true,
   }) async {
     if (opstillinger.isEmpty) return const [];
+
+    String tilstandFor(int i) =>
+        i < tilstande.length ? tilstande[i] : 'blandet';
 
     final raekker = [
       for (final (i, _) in opstillinger.indexed)
         {
           'training_id': trainingId,
           'nr': foersteNr + i,
-          // Kun den FØRSTE får et starttidspunkt. De øvrige er
-          // forberedte, ikke afviklede — uret sættes når træneren
-          // skifter til dem.
-          if (i == 0) 'startet_at': DateTime.now().toUtc().toIso8601String(),
+          'tilstand': tilstandFor(i),
+          // Kun den FØRSTE får et starttidspunkt, og kun når runderne
+          // afvikles nu. Lægges planen på forhånd, er ingen af dem
+          // startet — uret sættes når træneren skifter til dem.
+          if (i == 0 && startFoerste)
+            'startet_at': DateTime.now().toUtc().toIso8601String(),
         }
     ];
     final nye = List<Map<String, dynamic>>.from(await supabase
@@ -553,11 +697,95 @@ class TavleService {
         id: id,
         nr: (r['nr'] as num).toInt(),
         opstilling: opstillinger[i],
+        tilstand: tilstandFor(i),
         // skrivOpstilling tæller versionen op fra 1 til 2.
         version: 2,
       ));
     }
     return ud;
+  }
+
+  /// Fjerner en runde der ikke er sat i gang.
+  ///
+  /// Bruges når træneren skruer antallet af runder NED i planen. Filteret
+  /// på `startet_at` er med vilje i forespørgslen og ikke kun i skærmen:
+  /// en runde der er spillet er historik, og den skal ikke kunne
+  /// forsvinde fordi nogen trykkede på minus. Spillede runder tæller med
+  /// i par-overblikket.
+  ///
+  /// @returns Om der faktisk blev fjernet en runde.
+  static Future<bool> sletUstartetRunde(String roundId) async {
+    final fjernet = List<Map<String, dynamic>>.from(await supabase
+        .from('training_rounds')
+        .delete()
+        .eq('id', roundId)
+        .isFilter('startet_at', null)
+        .select('id') as List);
+    return fjernet.isNotEmpty;
+  }
+
+  /// Skriver en hel plan om UDEN at slette runder.
+  ///
+  /// "Nyt forslag" lægger opstillingerne om, men rækkerne bliver de
+  /// samme: slettede man runderne og lavede dem forfra, ville
+  /// par-overblikket miste det der er spillet. Hver runde skrives med sin
+  /// egen version, så en samtidig rettelse ikke overskrives ubemærket.
+  static Future<List<TavleRunde>> skrivPlan(
+      List<TavleRunde> runder, List<Opstilling> nye) async {
+    final ud = <TavleRunde>[];
+    for (final (i, r) in runder.indexed) {
+      if (i >= nye.length) {
+        ud.add(r);
+        continue;
+      }
+      final v = await skrivOpstilling(r.id, nye[i], version: r.version);
+      ud.add(r.medOpstilling(nye[i], version: v));
+    }
+    return ud;
+  }
+
+  /// Blandet eller holdvis for ÉN runde. De andre runder røres ikke.
+  static Future<void> saetRundeTilstand(String roundId, String tilstand) async {
+    await supabase
+        .from('training_rounds')
+        .update({'tilstand': tilstand}).eq('id', roundId);
+  }
+
+  /// Sender planen til holdet: markerer den som sendt og giver de
+  /// tilmeldte besked.
+  ///
+  /// Begge dele sker i RPC'en `send_plan`, så de ikke kan komme fra
+  /// hinanden. Findes den ikke endnu, markeres planen alligevel som
+  /// sendt — det kan klienten selv, RLS tillader det for den der styrer
+  /// træningen — og der returneres -1. Så kan skærmen sige at beskeden
+  /// ikke blev sendt, frem for at kalde en halv handling for en succes.
+  ///
+  /// @returns Antal der fik besked, eller -1 hvis beskeden ikke kunne
+  /// sendes.
+  static Future<int> sendPlan(String trainingId) async {
+    try {
+      final n = await supabase.rpc('send_plan', params: {
+        'p_training_id': trainingId,
+      });
+      return (n as num?)?.toInt() ?? 0;
+    } on PostgrestException catch (e) {
+      // 42883 = funktionen findes ikke. PGRST202 = PostgREST kender den
+      // ikke i sit skema-cache; samme situation set fra forsiden.
+      if (e.code != '42883' && e.code != 'PGRST202') rethrow;
+      await supabase.from('training_boards').upsert({
+        'training_id': trainingId,
+        'plan_sendt_at': DateTime.now().toUtc().toIso8601String(),
+        'oprettet_af': supabase.auth.currentUser?.id,
+      });
+      return -1;
+    }
+  }
+
+  /// Tager markeringen af igen, så planen bliver en kladde.
+  static Future<void> fortrydSendt(String trainingId) async {
+    await supabase
+        .from('training_boards')
+        .update({'plan_sendt_at': null}).eq('training_id', trainingId);
   }
 
   /// Peger tavlen på den runde der afvikles nu. Det er DEN spillerne ser.
@@ -583,7 +811,7 @@ class TavleService {
       String roundId, List<TavleSpiller> spillere) async {
     final rows = List<Map<String, dynamic>>.from(await supabase
         .from('training_round_slots')
-        .select('bane, par, user_id, guest_id, laast')
+        .select('bane, par, user_id, guest_id, laast, side')
         .eq('round_id', roundId)
         .order('bane', ascending: true) as List);
     return Opstilling.fraRaekker(rows, {for (final s in spillere) s.id: s})
@@ -733,11 +961,15 @@ class TavleService {
       String trainingId, TavleOpsaetning o) async {
     await supabase.from('training_boards').upsert({
       'training_id': trainingId,
-      'tilstand': o.tilstand,
+      // `tilstand` skrives IKKE. Den er den gamle mixet/opdelt-kolonne,
+      // og tre tavler i basen står på 'opdelt'. Skrev vi standarden
+      // ('mixet') med, ville de blive overskrevet første gang en træner
+      // rørte en indstilling — og det er en ændring ingen har bedt om.
+      // Tilstanden ligger nu på runden.
       'afvikling': o.afvikling,
       'minutter': o.minutter,
       'baner': o.baner,
-      'brug_faste_par': o.brugFastePar,
+      'makkere': o.makkere,
       'aktiv_runde': o.aktivRunde,
       'oprettet_af': supabase.auth.currentUser?.id,
     });
@@ -783,6 +1015,10 @@ class TavleService {
               'laast': r['laast'],
               'user_id': r['user_id'],
               'guest_id': r['guest_id'],
+              // Uden denne linje ville siden se rigtig ud på skærmen og
+              // komme tilbage uden efter en genindlæsning: gem_runde
+              // indsætter en fast kolonneliste fra jsonb'et.
+              'side': r['side'],
             })
         .toList();
     final ny = await supabase.rpc('gem_runde', params: {

@@ -16,19 +16,15 @@ part of '../main.dart';
 class RotationScreen extends StatefulWidget {
   final Map<String, dynamic> training;
 
-  /// De tilmeldte, som begivenhedsdetaljen allerede har hentet. Sendes med,
-  /// så tavlen ikke henter dem igen — og så den viser præcis dem man kigger
-  /// på i forvejen.
-  final List<TavleSpiller> spillere;
-
-  /// uid → holdnavn. Bruges i "Opdelt efter hold"-tilstanden.
-  final Map<String, String> holdAf;
+  /// De tilmeldte med hold og farver, som begivenhedsdetaljen allerede har
+  /// hentet. Sendes med, så tavlen ikke henter dem igen — og så den viser
+  /// præcis dem man kigger på i forvejen.
+  final TavleDeltagere deltagere;
 
   const RotationScreen({
     super.key,
     required this.training,
-    required this.spillere,
-    required this.holdAf,
+    required this.deltagere,
   });
 
   @override
@@ -36,10 +32,25 @@ class RotationScreen extends StatefulWidget {
 }
 
 class _RotationScreenState extends State<RotationScreen> {
-  String _tilstand = 'mixet';   // mixet | opdelt
+  /// `lunar` eller `frit`. Erstatter den gamle mixet/opdelt-kontakt:
+  /// det reelle valg er hvem man spiller MED. Om holdene blandes vælges
+  /// pr. runde.
+  String _makkere = 'lunar';
   String _afvikling = 'manuel'; // manuel | timer
   int _minutter = 15;
-  int _baner = 2;
+
+  List<TavleSpiller> get _spillere => widget.deltagere.spillere;
+
+  /// Antal baner UDREGNES: fire pr. bane. Det blev før valgt i hånden
+  /// mellem 1 og 5, og man kunne vælge flere end der var spillere til.
+  int get _baner {
+    final hele = _spillere.length ~/ 4;
+    return hele < 1 ? 1 : hele;
+  }
+
+  /// Tilstanden for den runde man kigger på. Står på runden, ikke på
+  /// tavlen.
+  String get _tilstand => _runde?.tilstand ?? 'blandet';
 
   bool _loading = true;
   bool _busy = false;
@@ -83,12 +94,9 @@ class _RotationScreenState extends State<RotationScreen> {
   /// tidligere træning også vises.
   Set<String> _kemi = {};
 
-  /// Faste par for begivenhedens hold. Bindende — kan ikke splittes.
-  Set<String> _fastePar = {};
-
-  /// Skal de faste par bruges i dag? Gemmes på tavlen, så valget
-  /// overlever at skærmen lukkes midt i en træning.
-  bool _brugFastePar = true;
+  /// uid → spillerens Lunar-makkere. Et ønske i fordelingen, ikke en
+  /// binding — spilleren har typisk to-tre.
+  Map<String, Set<String>> _lunar = const {};
 
   /// Spillernes egne makkervalg.
   Map<String, List<String>> _favoritter = const {};
@@ -113,22 +121,39 @@ class _RotationScreenState extends State<RotationScreen> {
   /// spillere på tre baner giver otte på banen, ikke elleve.
   int get _paaBaneNu {
     final plads = _baner * 4;
-    final hele = (widget.spillere.length ~/ 4) * 4;
+    final hele = (_spillere.length ~/ 4) * 4;
     return plads < hele ? plads : hele;
   }
 
-  int get _overNu => widget.spillere.length - _paaBaneNu;
+  int get _overNu => _spillere.length - _paaBaneNu;
 
   String get _fordelingsTekst => _overNu > 0
       ? '$_paaBaneNu på banen · $_overNu sidder over pr. runde'
       : '$_paaBaneNu på banen · alle er med';
 
   TavleOpsaetning get _nuvaerendeOpsaetning => TavleOpsaetning(
-      tilstand: _tilstand,
       afvikling: _afvikling,
       minutter: _minutter,
       baner: _baner,
-      brugFastePar: _brugFastePar);
+      makkere: _makkere,
+      aktivRunde: _aktivNr == 0 ? null : _aktivNr);
+
+  /// Alt det de nye skærme skal have for at kunne regne videre.
+  TavleStart get _startNu => TavleStart(
+        opsaetning: _nuvaerendeOpsaetning,
+        rundeNr: _rundeNr,
+        rundeId: _rundeId,
+        slutterAt: _runde?.slutterAt,
+        kemi: _kemi,
+        spilletSammen: _spilletSammen,
+        lunarMakkere: _lunar,
+        favoritter: _favoritter,
+        historik: _historik,
+        runderSpillet: _runderSpillet,
+        modtFoer: _modtFoer,
+        version: _runde?.version ?? 1,
+        harOpsaetning: true,
+      );
 
   @override
   void initState() {
@@ -149,10 +174,10 @@ class _RotationScreenState extends State<RotationScreen> {
       final start = await TavleService.hentStart(
         _tid,
         gruppeIds: _trainingGroupIds(widget.training),
-        deltagere: widget.spillere,
+        deltagere: _spillere,
       );
       final runder =
-          await TavleService.hentAlleRunder(_tid, widget.spillere);
+          await TavleService.hentAlleRunder(_tid, _spillere);
       if (!mounted) return;
 
       // Hvilken runde afvikles? Gemt valg, ellers den højeste — som før.
@@ -162,18 +187,12 @@ class _RotationScreenState extends State<RotationScreen> {
       if (valgt < 0) valgt = runder.isEmpty ? 0 : runder.length - 1;
 
       setState(() {
-        _tilstand = start.opsaetning.tilstand;
         _afvikling = start.opsaetning.afvikling;
         _minutter = start.opsaetning.minutter;
-        // Uden en gemt opsætning gættes antallet ud fra de tilmeldte, så
-        // ingen havner på bænken bare fordi standarden var to baner.
-        _baner = start.harOpsaetning
-            ? start.opsaetning.baner
-            : ((widget.spillere.length + 3) ~/ 4).clamp(1, 6);
+        _makkere = start.opsaetning.makkere;
         _kemi = start.kemi;
         _spilletSammen = start.spilletSammen;
-        _fastePar = start.fastePar;
-        _brugFastePar = start.opsaetning.brugFastePar;
+        _lunar = start.lunarMakkere;
         _favoritter = start.favoritter;
         _historik = start.historik;
         _runderSpillet = start.runderSpillet;
@@ -195,22 +214,21 @@ class _RotationScreenState extends State<RotationScreen> {
   // Selve fordelingen ligger i tavle_fordeling.dart. Den kender hverken
   // database eller skærm og kan derfor prøves af for sig.
 
-  /// Henter de faste par forfra fra databasen.
+  /// Henter Lunar-makkerne forfra fra databasen.
   ///
-  /// Kaldes lige inden en runde dannes. Træneren kan have oprettet eller
-  /// fjernet en konstellation fra en anden skærm — eller slået kontakten
-  /// til igen midt i træningen — og så skal den næste runde bruge det der
-  /// står NU, ikke det der stod da tavlen blev åbnet.
-  Future<void> _genhentFastePar() async {
+  /// Kaldes lige inden en runde dannes. Træneren kan have rettet i dem fra
+  /// en anden skærm, og så skal den næste runde bruge det der står NU,
+  /// ikke det der stod da tavlen blev åbnet.
+  Future<void> _genhentLunar() async {
     final gids = _trainingGroupIds(widget.training);
     if (gids.isEmpty) return;
     try {
-      final friske = await TavleService.hentFastePar(gids);
+      final friske = await TavleService.hentLunarMakkere(gids);
       if (!mounted) return;
-      setState(() => _fastePar = friske);
+      setState(() => _lunar = friske);
     } catch (_) {
-      // Et mislykket opslag må ikke spærre for at køre videre; så
-      // bruges de par tavlen allerede kender.
+      // Et mislykket opslag må ikke spærre for at køre videre; så bruges
+      // de makkere tavlen allerede kender.
     }
   }
 
@@ -220,15 +238,13 @@ class _RotationScreenState extends State<RotationScreen> {
   /// serie bygger på præcis de samme forudsætninger.
   FordelingsInput _fordelingsInput({bool bevarLaaste = true}) =>
       FordelingsInput(
-          spillere: widget.spillere,
+          spillere: _spillere,
           baner: _baner,
           tilstand: _tilstand,
-          holdAf: widget.holdAf,
-          // Faste par er blevet Lunar-makkere: et stærkt ønske frem for
-          // en binding. Skærmen her bygges om i næste skridt; indtil da
-          // oversættes de par tavlen kender.
-          makkere: _brugFastePar ? 'lunar' : 'frit',
-          lunarMakkere: _lunarAf(_fastePar),
+          holdAf: widget.deltagere.holdAf,
+          makkere: _makkere,
+          lunarMakkere: _lunar,
+          afloesere: widget.deltagere.afloesere,
           kemi: _kemi,
           favoritter: _favoritter,
           sammenIDag: _spilletSammen,
@@ -241,30 +257,18 @@ class _RotationScreenState extends State<RotationScreen> {
   Opstilling _genererOpstilling({bool bevarLaaste = true}) =>
       fordel(_fordelingsInput(bevarLaaste: bevarLaaste));
 
-  /// Parnøgler → uid-til-makkere, begge retninger.
-  static Map<String, Set<String>> _lunarAf(Set<String> noegler) {
-    final ud = <String, Set<String>>{};
-    for (final n in noegler) {
-      final d = n.split('|');
-      if (d.length != 2) continue;
-      (ud[d[0]] ??= {}).add(d[1]);
-      (ud[d[1]] ??= {}).add(d[0]);
-    }
-    return ud;
-  }
-
   /// Genererer [antal] runder på én gang og gemmer dem.
   ///
   /// Hele pointen med at gøre det samlet: runde 2 kender runde 1. Lavede
   /// man dem enkeltvis på forhånd, ville de alle tage udgangspunkt i en
   /// tom dag og kunne finde på det samme hver gang.
   Future<void> _genererRunder(int antal) async {
-    if (widget.spillere.length < 4) {
+    if (_spillere.length < 4) {
       _snack(context, 'Der skal mindst være 4 tilmeldte', _gold);
       return;
     }
     setState(() => _busy = true);
-    if (_brugFastePar) await _genhentFastePar();
+    if (_makkere == 'lunar') await _genhentLunar();
     if (!mounted) return;
 
     final opstillinger = fordelFlere(_fordelingsInput(), antal);
@@ -275,6 +279,9 @@ class _RotationScreenState extends State<RotationScreen> {
         trainingId: _tid,
         foersteNr: foerste,
         opstillinger: opstillinger,
+        // Nye runder arver tilstanden fra den man står i. Ellers ville en
+        // holdvis træning få en blandet runde næste gang.
+        tilstande: [for (var i = 0; i < opstillinger.length; i++) _tilstand],
       );
       if (nye.isEmpty) {
         if (mounted) setState(() => _busy = false);
@@ -404,7 +411,7 @@ class _RotationScreenState extends State<RotationScreen> {
       _snack(context, 'Alt er låst — lås noget op først', _gold);
       return;
     }
-    if (_brugFastePar) await _genhentFastePar();
+    if (_makkere == 'lunar') await _genhentLunar();
     if (!mounted) return;
     setState(() {
       _op = _genererOpstilling();
@@ -450,6 +457,12 @@ class _RotationScreenState extends State<RotationScreen> {
     await _skrivRunde();
   }
 
+  /// ⇄ — bytter venstre og højre i ét par.
+  Future<void> _byttSide(int bane, int par) async {
+    setState(() => _op = _op.byttSide(bane, par));
+    await _skrivRunde();
+  }
+
   Future<void> _toggleLaasBane(TavleBane b) async {
     setState(() => _op = _op.medBaneLaas(b.nr, !b.laast));
     await _skrivRunde();
@@ -481,85 +494,6 @@ class _RotationScreenState extends State<RotationScreen> {
     final m = d.inMinutes, sek = d.inSeconds % 60;
     return '$m:${sek.toString().padLeft(2, '0')}';
   }
-
-  Widget _opsaetning() => _fieldGroup('OPSÆTNING', [
-        Text('Tilstand', style: _body(size: 12.5, color: _textSecondary)),
-        const SizedBox(height: 8),
-        Row(children: [
-          Expanded(child: _valgKnap('🔀  Mixet', _tilstand == 'mixet',
-              () => setState(() => _tilstand = 'mixet'))),
-          const SizedBox(width: 8),
-          Expanded(child: _valgKnap('🛡️  Opdelt', _tilstand == 'opdelt',
-              () => setState(() => _tilstand = 'opdelt'))),
-        ]),
-        Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 16),
-          child: Text(
-              _tilstand == 'mixet'
-                  ? 'Spillere blandes på tværs af begivenhedens hold'
-                  : 'Der roteres kun internt på hvert hold',
-              style: _body(size: 11.5, color: _textMuted)),
-        ),
-        Text('Antal baner', style: _body(size: 12.5, color: _textSecondary)),
-        const SizedBox(height: 8),
-        Row(children: [
-          for (final n in [1, 2, 3, 4, 5]) ...[
-            if (n > 1) const SizedBox(width: 6),
-            Expanded(
-              child: _valgKnap('$n', _baner == n,
-                  () => setState(() => _baner = n), kompakt: true),
-            ),
-          ],
-        ]),
-        Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 16),
-          child: Text(_fordelingsTekst,
-              style: _body(size: 11.5, color: _textMuted)),
-        ),
-        Text('Runder der forberedes',
-            style: _body(size: 12.5, color: _textSecondary)),
-        const SizedBox(height: 8),
-        Row(children: [
-          for (final n in [1, 2, 3, 4]) ...[
-            if (n > 1) const SizedBox(width: 6),
-            Expanded(
-              child: _valgKnap('$n', _antalRunder == n,
-                  () => setState(() => _antalRunder = n), kompakt: true),
-            ),
-          ],
-        ]),
-        Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 16),
-          child: Text(
-              _antalRunder == 1
-                  ? 'Én runde dannes nu. Du kan altid tilføje flere.'
-                  : 'Alle $_antalRunder runder dannes på én gang. Runde 2 '
-                      'kender runde 1, så ingen får samme makker to gange '
-                      'i træk.',
-              style: _body(size: 11.5, color: _textMuted)),
-        ),
-        Text('Afvikling', style: _body(size: 12.5, color: _textSecondary)),
-        const SizedBox(height: 8),
-        Row(children: [
-          Expanded(child: _valgKnap('Manuel', _afvikling == 'manuel',
-              () => setState(() => _afvikling = 'manuel'))),
-          const SizedBox(width: 8),
-          Expanded(child: _valgKnap('Timer', _afvikling == 'timer',
-              () => setState(() => _afvikling = 'timer'))),
-        ]),
-        if (_afvikling == 'timer') ...[
-          const SizedBox(height: 12),
-          Row(children: [
-            Text('Rundelængde', style: _body(size: 12.5, color: _textSecondary)),
-            const Spacer(),
-            for (final m in [10, 15, 20, 25]) ...[
-              const SizedBox(width: 6),
-              _valgKnap('$m min', _minutter == m,
-                  () => setState(() => _minutter = m), kompakt: true),
-            ],
-          ]),
-        ],
-      ]);
 
   /// Gemmer opsætningen med det samme når en kontakt skiftes.
   ///
@@ -676,82 +610,164 @@ class _RotationScreenState extends State<RotationScreen> {
     );
   }
 
-  /// Tilstandsknapperne mens en runde kører.
+  /// Kontrolstriben mens en runde kører.
   ///
-  /// Hele opsætningen blev før gemt væk så snart første runde var sat i
-  /// gang, og så kunne man ikke skifte mellem mixet og opdelt uden at
-  /// lukke tavlen. Her står det der hele vejen — kompakt, men fuldt
-  /// betjenbart.
-  Widget _kontrolStribe() {
-    final harFaste = _fastePar.isNotEmpty;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
-      decoration: BoxDecoration(
-        color: _surfaceDark,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(children: [
-            Expanded(
-              child: _valgKnap('🔀  Mixet', _tilstand == 'mixet', () {
-                setState(() => _tilstand = 'mixet');
-                unawaited(_gemOpsaetning());
-              }, kompakt: true),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _valgKnap('🛡️  Opdelt', _tilstand == 'opdelt', () {
-                setState(() => _tilstand = 'opdelt');
-                unawaited(_gemOpsaetning());
-              }, kompakt: true),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _valgKnap(
-                  harFaste ? 'Faste par' : 'Ingen faste',
-                  harFaste && _brugFastePar,
-                  harFaste
-                      ? () {
-                          setState(() => _brugFastePar = !_brugFastePar);
-                          unawaited(_gemOpsaetning());
-                        }
-                      : () => _snack(
-                          context,
-                          'Holdet har ingen faste par endnu — opret dem '
-                          'før første runde',
-                          _gold),
-                  kompakt: true),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          Row(children: [
-            Text('Baner', style: _body(size: 11.5, color: _textMuted)),
-            const SizedBox(width: 10),
-            for (final n in [1, 2, 3, 4, 5]) ...[
-              if (n > 1) const SizedBox(width: 6),
+  /// Her står KUN det der kan ændres undervejs: hvem man spiller med, og
+  /// om netop denne runde er blandet eller holdvis. Antal baner udregnes,
+  /// og Lunar-makkerne rettes på deres egen skærm — begge dele hørte
+  /// hjemme i opsætningen, ikke midt i en træning.
+  Widget _kontrolStribe() => Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+        decoration: BoxDecoration(
+          color: _surfaceDark,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _borderSubtle),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Text('Makkere', style: _body(size: 11.5, color: _textMuted)),
+              const SizedBox(width: 10),
               Expanded(
-                child: _valgKnap('$n', _baner == n, () {
-                  setState(() => _baner = n);
+                child: _valgKnap('Lunar', _makkere == 'lunar', () {
+                  setState(() => _makkere = 'lunar');
                   unawaited(_gemOpsaetning());
                 }, kompakt: true),
               ),
-            ],
-          ]),
-          const SizedBox(height: 8),
-          Text(
-              '$_fordelingsTekst · '
-              '${_tilstand == 'opdelt'
-                  ? 'kun internt på hvert hold'
-                  : 'blandet på tværs af holdene'}'
-              ' · slår igennem ved næste runde',
-              style: _body(size: 11, color: _textMuted)),
-        ],
+              const SizedBox(width: 8),
+              Expanded(
+                child: _valgKnap('Frit', _makkere == 'frit', () {
+                  setState(() => _makkere = 'frit');
+                  unawaited(_gemOpsaetning());
+                }, kompakt: true),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
+              Text('Runde ${_rundeNr}',
+                  style: _body(size: 11.5, color: _textMuted)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _valgKnap('Blandet', _tilstand != 'holdvis',
+                    () => _skiftTilstand('blandet'),
+                    kompakt: true),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _valgKnap('Holdvis', _tilstand == 'holdvis',
+                    () => _skiftTilstand('holdvis'),
+                    kompakt: true),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: Text(
+                    '$_fordelingsTekst · '
+                    '${_makkere == 'lunar' ? 'Lunar-makkere' : 'frie makkere'}'
+                    ' · slår igennem ved næste runde',
+                    style: _body(size: 11, color: _textMuted)),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _aabnPlan,
+                  icon: const Icon(Icons.calendar_month_outlined, size: 16),
+                  label: const Text('Planen'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _neon,
+                    side: BorderSide(color: _neon.withValues(alpha: .4)),
+                    textStyle: _body(size: 12.5, weight: FontWeight.w700),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _retMakkere,
+                  icon: const Icon(Icons.group_outlined, size: 16),
+                  label: const Text('Makkere'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _textSecondary,
+                    side: const BorderSide(color: _borderSubtle),
+                    textStyle: _body(size: 12.5, weight: FontWeight.w700),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+            ]),
+          ],
+        ),
+      );
+
+  /// Blandet eller holdvis for DEN runde man kigger på. De andre runder
+  /// røres ikke — tilstanden står på runden.
+  Future<void> _skiftTilstand(String tilstand) async {
+    final r = _runde;
+    if (r == null || r.tilstand == tilstand) return;
+    if (widget.deltagere.holdAf.isEmpty && tilstand == 'holdvis') {
+      _snack(context, 'Begivenheden er ikke knyttet til et hold', _gold);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await TavleService.saetRundeTilstand(r.id, tilstand);
+      if (!mounted) return;
+      setState(() {
+        _runder[_valgt] = r.medTilstand(tilstand);
+        _busy = false;
+      });
+      _snack(
+          context,
+          tilstand == 'holdvis'
+              ? 'Runde ${r.nr} er holdvis — slår igennem ved næste bland'
+              : 'Runde ${r.nr} er blandet — slår igennem ved næste bland',
+          _success);
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _snack(context, e.message, _danger);
+    }
+  }
+
+  /// Åbner opsætningen. Herfra dannes de første runder.
+  Future<void> _aabnOpsaetning() async {
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => TavleOpsaetningSkaerm(
+        training: widget.training,
+        deltagere: widget.deltagere,
+        start: _startNu,
       ),
-    );
+    ));
+    if (ok == true && mounted) await _load();
+  }
+
+  Future<void> _aabnPlan() async {
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => PlanSkaerm(
+        training: widget.training,
+        deltagere: widget.deltagere,
+        start: _startNu,
+        lunarMakkere: _lunar,
+      ),
+    ));
+    if (ok != false && mounted) await _load();
+  }
+
+  Future<void> _retMakkere() async {
+    final gids = _trainingGroupIds(widget.training);
+    if (gids.isEmpty) {
+      _snack(context, 'Begivenheden er ikke knyttet til et hold', _gold);
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => LunarMakkereSkaerm(gruppeIds: gids)));
+    if (mounted) await _genhentLunar();
   }
 
   Widget _valgKnap(String tekst, bool aktiv, VoidCallback onTap,
@@ -780,9 +796,15 @@ class _RotationScreenState extends State<RotationScreen> {
       );
 
   /// Én spiller på banen. Tryk vælger; tryk på en anden bytter de to om.
-  Widget _spillerBrik(TavleSpiller s) {
+  ///
+  /// [par] er parret hun står i, hvis hun står på en bane. Står hun i den
+  /// forkerte side — hvad et manuelt bytte godt må føre til — bliver
+  /// navnet gult og får et advarselstegn. Det blokeres ikke; træneren kan
+  /// have en grund.
+  Widget _spillerBrik(TavleSpiller s, {TavlePar? par}) {
     final valgt = _valgtSpiller?.id == s.id;
     final info = _sideInfo(s.side);
+    final forkert = par?.staarForkert(s) ?? false;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
@@ -812,8 +834,16 @@ class _RotationScreenState extends State<RotationScreen> {
                 child: Text(s.navn,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: _body(size: 13, weight: FontWeight.w600)),
+                    style: _body(
+                        size: 13,
+                        weight: FontWeight.w600,
+                        color: forkert ? _gold : _textPrimary)),
               ),
+              if (forkert) ...[
+                const Icon(Icons.warning_amber_rounded,
+                    size: 14, color: _gold),
+                const SizedBox(width: 5),
+              ],
               Container(
                 width: 19,
                 height: 19,
@@ -853,7 +883,7 @@ class _RotationScreenState extends State<RotationScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final s in par.spillere) _spillerBrik(s),
+          for (final s in par.spillere) _spillerBrik(s, par: par),
           if (par.spillere.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
@@ -872,6 +902,14 @@ class _RotationScreenState extends State<RotationScreen> {
                 visualDensity: VisualDensity.compact,
                 tooltip: laast ? 'Lås parret op' : 'Lås parret fast',
               ),
+              if (par.erHelt && par.medSide)
+                IconButton(
+                  onPressed: () => _byttSide(bane.nr, parNr),
+                  icon: const Icon(Icons.swap_horiz,
+                      size: 18, color: _textMuted),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Byt venstre og højre i parret',
+                ),
               if (par.spillere.length == 2)
                 IconButton(
                   onPressed: () => _toggleKemi(par),
@@ -882,180 +920,6 @@ class _RotationScreenState extends State<RotationScreen> {
                 ),
             ]),
         ],
-      ),
-    );
-  }
-
-  // ── Faste par ────────────────────────────────────────────────────────
-
-  /// Navnet på et fast par, ud fra de tilmeldte.
-  String _parTekst(String noegle) {
-    final dele = noegle.split('|');
-    String navn(String id) => widget.spillere
-        .firstWhere((s) => s.id == id,
-            orElse: () => TavleSpiller(id: id, navn: 'Ikke tilmeldt'))
-        .navn;
-    return '${navn(dele[0])} & ${navn(dele[1])}';
-  }
-
-  /// Er begge halvdele af parret tilmeldt i dag?
-  bool _parErKlar(String noegle) {
-    final ids = widget.spillere.map((s) => s.id).toSet();
-    return noegle.split('|').every(ids.contains);
-  }
-
-  Widget _fastePartKort() {
-    final gids = _trainingGroupIds(widget.training);
-    return _fieldGroup('FASTE PAR', [
-      Text(
-          gids.isEmpty
-              ? 'Begivenheden er ikke knyttet til et hold, så der kan '
-                  'ikke sættes faste par op.'
-              : 'Faste par holdes sammen når runderne dannes. Modstanderne '
-                  'roteres frit. Er kun den ene tilmeldt, springes parret '
-                  'over.',
-          style: _body(size: 11.5, color: _textMuted)),
-      if (gids.isNotEmpty) ...[
-        if (_fastePar.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-              child: Text('Brug dem i denne træning',
-                  style: _body(size: 12.5, weight: FontWeight.w600)),
-            ),
-            Switch(
-              value: _brugFastePar,
-              activeThumbColor: _neon,
-              onChanged: (v) {
-                setState(() => _brugFastePar = v);
-                unawaited(_gemOpsaetning());
-              },
-            ),
-          ]),
-        ],
-        const SizedBox(height: 10),
-        if (_fastePar.isEmpty)
-          Text('Ingen faste par på holdet endnu',
-              style: _body(size: 12.5, color: _textSecondary)),
-        for (final n in _fastePar)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Row(children: [
-              Icon(Icons.link,
-                  size: 16, color: _parErKlar(n) ? _neon : _textMuted),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(_parTekst(n),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _body(
-                        size: 13,
-                        weight: FontWeight.w600,
-                        color: _parErKlar(n) ? _textPrimary : _textMuted)),
-              ),
-              if (!_parErKlar(n))
-                Text('springes over',
-                    style: _body(size: 10.5, color: _textMuted)),
-              IconButton(
-                onPressed: () => _fjernFastPar(n),
-                icon: const Icon(Icons.close, size: 17, color: _textMuted),
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Fjern det faste par',
-              ),
-            ]),
-          ),
-        const SizedBox(height: 6),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _opretFastPar,
-          icon: const Icon(Icons.add_link, size: 17),
-          label: const Text('Opret fast par'),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: _neon,
-            side: BorderSide(color: _neon.withValues(alpha: .5)),
-            padding: const EdgeInsets.symmetric(vertical: 12),
-          ),
-        ),
-      ],
-    ]);
-  }
-
-  Future<void> _opretFastPar() async {
-    final gids = _trainingGroupIds(widget.training);
-    if (gids.isEmpty) return;
-
-    final a = await _vaelgSpiller('Vælg første spiller', const {});
-    if (a == null || !mounted) return;
-    final b = await _vaelgSpiller('Vælg makker', {a.id});
-    if (b == null || !mounted) return;
-
-    try {
-      await TavleService.gemFastPar(gids.first, a.id, b.id);
-      if (!mounted) return;
-      setState(() => _fastePar = {..._fastePar, parNoegle(a.id, b.id)});
-      _snack(context, '${a.navn} & ${b.navn} er nu et fast par', _success);
-    } on PostgrestException catch (e) {
-      if (mounted) _snack(context, e.message, _danger);
-    }
-  }
-
-  Future<void> _fjernFastPar(String noegle) async {
-    final gids = _trainingGroupIds(widget.training);
-    if (gids.isEmpty) return;
-    final dele = noegle.split('|');
-    try {
-      await TavleService.sletFastPar(gids.first, dele[0], dele[1]);
-      if (!mounted) return;
-      setState(() => _fastePar = {..._fastePar}..remove(noegle));
-    } on PostgrestException catch (e) {
-      if (mounted) _snack(context, e.message, _danger);
-    }
-  }
-
-  /// Vælger blandt de tilmeldte. Afløsere uden profil kan ikke indgå i et
-  /// fast par — der er ingen bruger at knytte det til.
-  Future<TavleSpiller?> _vaelgSpiller(String titel, Set<String> undtagen) {
-    final valg = widget.spillere
-        .where((s) => !s.erGaest && !undtagen.contains(s.id))
-        .toList()
-      ..sort((x, y) => x.navn.compareTo(y.navn));
-    return showModalBottomSheet<TavleSpiller>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Container(
-          margin: const EdgeInsets.all(12),
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          decoration: BoxDecoration(
-            color: _surfaceDark,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: _borderSubtle),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(titel.toUpperCase(),
-                  style: _cond(size: 19, weight: FontWeight.w800)),
-              const SizedBox(height: 10),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final s in valg)
-                      ListTile(
-                        onTap: () => Navigator.pop(ctx, s),
-                        leading: _InitialAvatar(navn: s.navn, size: 30),
-                        title: Text(s.navn,
-                            style: _body(size: 14, weight: FontWeight.w600)),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 6),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -1095,6 +959,71 @@ class _RotationScreenState extends State<RotationScreen> {
           ],
         ),
       );
+
+  /// Tavlen før den første runde.
+  ///
+  /// Opsætningen ligger ikke længere her. Den har sin egen skærm med en
+  /// tegning af hvordan runde 1 bliver, så valgene kan SES frem for at
+  /// skulle forklares — og den spærrer, hvis antallet ikke går op i fire.
+  Widget _tomKort() {
+    final svar = planlaeg(_fordelingsInput(bevarLaaste: false),
+        const ['blandet']);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _surfaceDark,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('INGEN RUNDER ENDNU',
+              style: _cond(size: 18, weight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text(
+              '${_spillere.length} tilmeldte. Sæt tavlen op, så ser du '
+              'hvordan runde 1 bliver, før du danner den.',
+              style: _body(size: 13, color: _textSecondary, height: 1.45)),
+          if (!svar.ok) ...[
+            const SizedBox(height: 12),
+            Row(children: [
+              const Icon(Icons.warning_amber_rounded, size: 17, color: _gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(svar.besked,
+                    style: _body(
+                        size: 12.5, weight: FontWeight.w700, color: _gold)),
+              ),
+            ]),
+          ],
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: _busy ? null : _aabnOpsaetning,
+            icon: const Icon(Icons.tune, size: 18),
+            label: const Text('Sæt tavlen op'),
+            style: FilledButton.styleFrom(
+              backgroundColor: _neon,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              textStyle: _body(size: 15, weight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _aabnPlan,
+            icon: const Icon(Icons.calendar_month_outlined, size: 17),
+            label: const Text('Planlæg på forhånd'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _neon,
+              side: BorderSide(color: _neon.withValues(alpha: .45)),
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              textStyle: _body(size: 14, weight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _baneKort(TavleBane b) => Container(
         margin: const EdgeInsets.only(bottom: 14),
@@ -1174,15 +1103,7 @@ class _RotationScreenState extends State<RotationScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             if (_rundeNr == 0) ...[
-                              _opsaetning(),
-                              const SizedBox(height: 14),
-                              _fastePartKort(),
-                              const SizedBox(height: 18),
-                              Text(
-                                  '${widget.spillere.length} tilmeldte fordeles '
-                                  'når du starter første runde',
-                                  style: _body(
-                                      size: 12.5, color: _textSecondary)),
+                              _tomKort(),
                             ] else ...[
                               if (_valgtSpiller != null)
                                 Padding(
@@ -1198,12 +1119,6 @@ class _RotationScreenState extends State<RotationScreen> {
                               _rundeVaelger(),
                               _forberedtBesked(),
                               _kontrolStribe(),
-                              // Faste par kan også oprettes og fjernes
-                              // midt i en træning — ellers skulle man
-                              // lukke tavlen for at rette en
-                              // konstellation.
-                              _fastePartKort(),
-                              const SizedBox(height: 14),
                               // Tegnes ALTID når en runde er i gang — også
                               // uden låse, hvor den bare blander alle.
                               Padding(
@@ -1262,11 +1177,15 @@ class _RotationScreenState extends State<RotationScreen> {
               // til den. Først når der ikke er flere, laves en ny.
               final harForberedt = _runder.any((r) => r.nr > _aktivNr);
               return FloatingActionButton.extended(
-                onPressed: _busy ? null : _naesteRunde,
+                onPressed: _busy
+                    ? null
+                    : tom
+                        ? _aabnOpsaetning
+                        : _naesteRunde,
                 backgroundColor: _neon,
-                icon: Icon(tom ? Icons.play_arrow : Icons.skip_next),
+                icon: Icon(tom ? Icons.tune : Icons.skip_next),
                 label: Text(tom
-                    ? 'Generér $_antalRunder runder'
+                    ? 'Sæt tavlen op'
                     : harForberedt
                         ? 'Kør næste runde'
                         : 'Ny runde'),

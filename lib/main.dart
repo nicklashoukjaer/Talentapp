@@ -40,6 +40,9 @@ part 'views/dashboard_view.dart';
 part 'views/polls_view.dart';
 part 'views/rotation_view.dart';
 part 'views/tavle_spiller_view.dart';
+part 'views/lunar_makkere_view.dart';
+part 'views/tavle_opsaetning_view.dart';
+part 'views/plan_view.dart';
 part 'views/par_overblik_view.dart';
 part 'views/common_fields_view.dart';
 

@@ -463,6 +463,9 @@ class BodekasseTabState extends State<BodekasseTab>
         initialDateRange: _regnskabPeriode,
         helpText: 'Vælg periode',
         saveText: 'Vælg',
+        // Samme farver som den lille datovælger. Interval-vælgeren er en
+        // hel skærm, så uden dette ville den valgte dag stå hvid på orange.
+        builder: (ctx, barn) => medKalenderTema(ctx, barn ?? const SizedBox()),
       );
       if (r == null || !mounted) return;
       setState(() {

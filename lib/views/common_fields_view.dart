@@ -356,22 +356,98 @@ class _TimeMaskFormatter extends TextInputFormatter {
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Kalenderens farver
+//
+// Flutters datovælger henter sine farver fra ColorScheme, og det giver et
+// næsten rigtigt resultat i vores mørke tema: fladerne bliver mørke af sig
+// selv. Ét sted holder det ikke.
+//
+// Den valgte dag tegnes med `primary` som baggrund og `onPrimary` som
+// tekst — altså hvid på #E8622C. Det er et kontrastforhold på 3,4:1, og
+// datotallene er små. Derfor får netop den kombination en mørk tekst her,
+// hvor den kommer op på 5,5:1.
+//
+// Temaet selv er urørt: dette lægges på de to vælgere, ikke i
+// lib/core/theme.dart. Resten af appen bruger fortsat hvid på orange.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Datovælgerens farver, udledt af appens eget ColorScheme.
+DatePickerThemeData kalenderTema(ColorScheme s) {
+  // Tekst oven på den orange markering. Den mørke brune er den samme som
+  // bruges på tavlens primærknapper.
+  const paaMarkering = _paaNeon;
+
+  WidgetStateProperty<Color?> dag(Color valgt, Color almindelig) =>
+      WidgetStateProperty.resolveWith((tilstande) {
+        if (tilstande.contains(WidgetState.selected)) return valgt;
+        if (tilstande.contains(WidgetState.disabled)) {
+          return almindelig.withValues(alpha: 0.38);
+        }
+        return almindelig;
+      });
+
+  return DatePickerThemeData(
+    backgroundColor: s.surface,
+    surfaceTintColor: Colors.transparent,
+    elevation: 0,
+    headerBackgroundColor: s.surfaceContainerHigh,
+    headerForegroundColor: s.onSurface,
+    dividerColor: s.outline,
+    weekdayStyle: _body(size: 12, weight: FontWeight.w700, color: s.onSurfaceVariant),
+    dayStyle: _body(size: 13.5, weight: FontWeight.w600),
+    dayForegroundColor: dag(paaMarkering, s.onSurface),
+    dayBackgroundColor: WidgetStateProperty.resolveWith((tilstande) =>
+        tilstande.contains(WidgetState.selected) ? s.primary : null),
+    // Dagens dato: orange ring når den ikke er valgt, mørk tekst når den er.
+    todayForegroundColor: dag(paaMarkering, s.primary),
+    todayBackgroundColor: WidgetStateProperty.resolveWith((tilstande) =>
+        tilstande.contains(WidgetState.selected) ? s.primary : null),
+    todayBorder: BorderSide(color: s.primary),
+    yearForegroundColor: dag(paaMarkering, s.onSurface),
+    yearBackgroundColor: WidgetStateProperty.resolveWith((tilstande) =>
+        tilstande.contains(WidgetState.selected) ? s.primary : null),
+    // Perioden mellem to valgte dage i bødekassens interval-vælger.
+    rangeSelectionBackgroundColor: s.primary.withValues(alpha: 0.18),
+    rangePickerBackgroundColor: s.surface,
+    rangePickerHeaderBackgroundColor: s.surfaceContainerHigh,
+    rangePickerHeaderForegroundColor: s.onSurface,
+    rangePickerElevation: 0,
+    rangePickerSurfaceTintColor: Colors.transparent,
+    cancelButtonStyle: TextButton.styleFrom(foregroundColor: s.onSurfaceVariant),
+    confirmButtonStyle: TextButton.styleFrom(foregroundColor: s.primary),
+  );
+}
+
+/// Lægger kalenderfarverne på et stykke af træet.
+Widget medKalenderTema(BuildContext ctx, Widget barn) {
+  final tema = Theme.of(ctx);
+  return Theme(
+    data: tema.copyWith(datePickerTheme: kalenderTema(tema.colorScheme)),
+    child: barn,
+  );
+}
+
 Future<DateTime?> _showQuickDatePicker(BuildContext ctx, DateTime initial) {
   final now = DateTime.now();
   return showDialog<DateTime>(
     context: ctx,
-    builder: (dialogCtx) => Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 360),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: MediaQuery(
-            data: MediaQuery.of(dialogCtx).copyWith(alwaysUse24HourFormat: true),
-            child: CalendarDatePicker(
-              initialDate: initial,
-              firstDate: now.subtract(const Duration(days: 1)),
-              lastDate: now.add(const Duration(days: 365)),
-              onDateChanged: (d) => Navigator.of(dialogCtx).pop(d),
+    builder: (dialogCtx) => medKalenderTema(
+      dialogCtx,
+      Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: MediaQuery(
+              data:
+                  MediaQuery.of(dialogCtx).copyWith(alwaysUse24HourFormat: true),
+              child: CalendarDatePicker(
+                initialDate: initial,
+                firstDate: now.subtract(const Duration(days: 1)),
+                lastDate: now.add(const Duration(days: 365)),
+                onDateChanged: (d) => Navigator.of(dialogCtx).pop(d),
+              ),
             ),
           ),
         ),

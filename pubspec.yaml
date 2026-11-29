@@ -31,6 +31,11 @@ dependencies:
   http: ^1.2.0
   flutter:
     sdk: flutter
+  # Danske månedsnavne, ugedage og ugestart. Uden den falder Flutter
+  # tilbage på amerikansk engelsk — "November 2026" og uger der starter
+  # på søndag.
+  flutter_localizations:
+    sdk: flutter
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

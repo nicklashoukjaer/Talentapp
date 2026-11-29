@@ -7,6 +7,7 @@ import 'platform_io.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:google_fonts/google_fonts.dart';
@@ -103,6 +104,23 @@ class PadelApp extends StatelessWidget {
       title: 'De talentløse Hjørring',
       debugShowCheckedModeBanner: false,
       theme: _buildClayCourt(),
+      // ── Dansk ──────────────────────────────────────────────────────────
+      //
+      // Uden dette falder Flutter tilbage på amerikansk engelsk: kalenderen
+      // skrev "November 2026" med "S M T W T F S" og lod ugen begynde på
+      // søndag. Ugestarten følger sproget — den sættes ikke særskilt — så
+      // den rettes af det samme greb.
+      //
+      // `locale` er fast dansk frem for enhedens sprog. Hele appens egen
+      // tekst er dansk, og en kalender på engelsk inde i en dansk app er
+      // en halv oversættelse.
+      locale: const Locale('da'),
+      supportedLocales: const [Locale('da')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       home: const AuthGate(),
     );
   }

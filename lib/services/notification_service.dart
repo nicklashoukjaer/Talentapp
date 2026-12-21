@@ -58,6 +58,21 @@ class PushSvar {
 class NotificationService {
   NotificationService._();
 
+  /// Kører vi i en browser?
+  ///
+  /// `kIsWeb` og IKKE `platformIsWeb()`. Den sidste kommer fra den betingede
+  /// import, og netop DEN tog fejl under wasm: dart:html findes ikke der, så
+  /// stubben blev valgt, platformIsWeb() svarede false, og appen kaldte
+  /// onesignal_flutter's native MethodChannel inde i Android Chrome:
+  ///
+  ///   MissingPluginException(No implementation found for method
+  ///   OneSignal#requestPermission on channel OneSignal#notifications)
+  ///
+  /// kIsWeb afgøres af oversætteren selv og kan ikke tage fejl af det. Den
+  /// betingede import er rettet, men netop her — hvor en forkert gæt rammer
+  /// native kode der ikke findes — spørger vi det der ikke kan gå galt.
+  static bool get _erWeb => kIsWeb;
+
   /// OneSignal App ID — find det i OneSignal-dashboardet:
   /// Settings → Keys & IDs → "OneSignal App ID".
   static const String _appId = 'b404a88c-5684-4650-bff4-a72d84892a00';
@@ -72,7 +87,7 @@ class NotificationService {
     if (_initialized || !isConfigured) return;
     _initialized = true;
 
-    if (platformIsWeb()) {
+    if (_erWeb) {
       // Web-push initialiseres i web/index.html (OneSignal Web SDK) ved
       // sideindlæsning — der er intet at gøre her.
       return;
@@ -90,7 +105,7 @@ class NotificationService {
   static Future<void> identify(String userId) async {
     if (!isConfigured) return;
     try {
-      if (platformIsWeb()) {
+      if (_erWeb) {
         platformOneSignalIdentify(userId);
       } else {
         OneSignal.login(userId);
@@ -120,7 +135,7 @@ class NotificationService {
       String? detalje;
       String? diagnose;
 
-      if (platformIsWeb()) {
+      if (_erWeb) {
         // Web: JS-broen logger ind, viser prompten og venter på subscription-id.
         final svar = await platformOneSignalPromptAndGetId(user.id);
         subId = svar.id;

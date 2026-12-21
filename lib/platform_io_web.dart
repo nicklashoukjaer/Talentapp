@@ -1,48 +1,116 @@
-// Web implementation backed by dart:html. Only compiled on web.
-// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
-import 'dart:convert';
-import 'dart:html' as html;
-import 'dart:js' as js;
+// Web-udgaven, bygget på dart:js_interop og package:web.
+//
+// VIGTIGT — hvorfor ikke dart:html:
+//
+// Filen brugte dart:html og dart:js, og den betingede import i
+// platform_io.dart spurgte efter `dart.library.html`. Det er sandt når
+// Flutter oversætter til JavaScript, men FALSK i et WebAssembly-build —
+// dart:html findes ikke under wasm.
+//
+// `flutter build web --wasm` laver BEGGE dele: et wasm-build og et
+// JS-fallback. Browseren vælger selv. Resultatet var at Android Chrome, som
+// kan WasmGC, fik wasm-udgaven og dermed STUBBEN, hvor platformIsWeb() er
+// false. Appen gik så ad den native vej og kaldte onesignal_flutter's
+// MethodChannel, som ikke findes på web:
+//
+//   MissingPluginException(No implementation found for method
+//   OneSignal#requestPermission on channel OneSignal#notifications)
+//
+// Og iPhone virkede, fordi Safari uden WasmGC fik JS-fallbacket, hvor
+// dart:html findes. Samme kode, to udfald, afhængigt af browserens
+// wasm-understøttelse.
+//
+// dart:js_interop og package:web virker under begge oversættere, og
+// betingelsen hedder nu `dart.library.js_interop`.
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
-String? platformStorageGet(String key) => html.window.localStorage[key];
+import 'package:web/web.dart' as web;
 
-void platformStorageSet(String key, String value) =>
-    html.window.localStorage[key] = value;
+// ── Småting oven på JS ────────────────────────────────────────────────────
+
+/// Læser en global JS-variabel som streng. Null når den mangler, er tom
+/// eller bogstaveligt talt er "null".
+String? _globalStr(String navn) {
+  try {
+    final v = web.window.getProperty<JSAny?>(navn.toJS)?.dartify();
+    if (v == null) return null;
+    final s = v.toString();
+    return (s.isEmpty || s == 'null') ? null : s;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Kalder en global JS-funktion. Fejler stille — JS-hjælperne i index.html
+/// er altid "nice to have", aldrig en forudsætning for at appen kan køre.
+void _kald(String navn, [JSAny? arg]) {
+  try {
+    if (arg == null) {
+      web.window.callMethod<JSAny?>(navn.toJS);
+    } else {
+      web.window.callMethod<JSAny?>(navn.toJS, arg);
+    }
+  } catch (_) {}
+}
+
+// ── Lager ─────────────────────────────────────────────────────────────────
+
+String? platformStorageGet(String key) {
+  try {
+    return web.window.localStorage.getItem(key);
+  } catch (_) {
+    // Privat tilstand og blokerede cookies får localStorage til at kaste.
+    return null;
+  }
+}
+
+void platformStorageSet(String key, String value) {
+  try {
+    web.window.localStorage.setItem(key, value);
+  } catch (_) {}
+}
 
 /// Genindlæser siden. Eneste måde at komme videre på når en widget er
 /// gået ned: træet kan ikke bygges om indefra fra en ErrorWidget.
 bool get platformKanGenindlaese => true;
-void platformReload() => html.window.location.reload();
+void platformReload() => web.window.location.reload();
 
-/// Triggers a browser download of [content] as a file named [filename].
+/// Starter et browser-download af [content] som en fil ved navn [filename].
 void platformDownloadText(String filename, String mime, String content) {
-  final bytes = utf8.encode(content);
-  final blob = html.Blob([bytes], mime);
-  final url = html.Url.createObjectUrlFromBlob(blob);
-  html.AnchorElement(href: url)
-    ..download = filename
-    ..click();
-  html.Url.revokeObjectUrl(url);
+  final blob = web.Blob(
+    [content.toJS].toJS,
+    web.BlobPropertyBag(type: mime),
+  );
+  final url = web.URL.createObjectURL(blob);
+  final a = web.document.createElement('a') as web.HTMLAnchorElement
+    ..href = url
+    ..download = filename;
+  a.click();
+  web.URL.revokeObjectURL(url);
 }
 
-// ── PWA-installation (kun web) ────────────────────────────────────────────────
+// ── Platform ──────────────────────────────────────────────────────────────
+
 bool platformIsWeb() => true;
 
 /// True hvis appen allerede kører som installeret PWA (standalone).
 bool platformIsStandalone() {
   try {
-    if (html.window.matchMedia('(display-mode: standalone)').matches) return true;
+    if (web.window.matchMedia('(display-mode: standalone)').matches) return true;
   } catch (_) {}
   try {
-    final nav = js.context['navigator'];
-    if (nav != null && nav['standalone'] == true) return true; // iOS Safari
+    // iOS Safari: navigator.standalone findes ikke i nogen standard, så den
+    // læses løst.
+    final v = web.window.navigator.getProperty<JSAny?>('standalone'.toJS);
+    if (v != null && v.dartify() == true) return true;
   } catch (_) {}
   return false;
 }
 
 /// 'ios' | 'android' | 'other' ud fra user agent.
 String platformOS() {
-  final ua = html.window.navigator.userAgent.toLowerCase();
+  final ua = web.window.navigator.userAgent.toLowerCase();
   if (ua.contains('iphone') || ua.contains('ipad') || ua.contains('ipod')) {
     return 'ios';
   }
@@ -53,47 +121,33 @@ String platformOS() {
 /// Android Chrome: er der et fanget 'beforeinstallprompt'-event klar?
 bool platformCanInstallPrompt() {
   try {
-    return js.context['_deferredPrompt'] != null;
+    return web.window.getProperty<JSAny?>('_deferredPrompt'.toJS) != null;
   } catch (_) {
     return false;
   }
 }
 
 /// Trigger den native Android-installationsdialog (via index.html-hook).
-void platformTriggerInstall() {
-  try {
-    js.context.callMethod('triggerInstall');
-  } catch (_) {}
-}
+void platformTriggerInstall() => _kald('triggerInstall');
 
-/// iPhonens safe-area-inset-bottom i px (målt i index.html). 0 hvis ingen.
+/// Telefonens safe-area-inset-bottom i px (målt i index.html). 0 hvis ingen.
 double platformSafeAreaBottom() {
-  try {
-    final v = js.context['__safeAreaInsetBottom'];
-    if (v is num) return v.toDouble();
-  } catch (_) {}
-  return 0.0;
+  final s = _globalStr('__safeAreaInsetBottom');
+  return s == null ? 0.0 : (double.tryParse(s) ?? 0.0);
 }
 
-// ── OneSignal Web SDK-bro (kun web) ───────────────────────────────────────────
-/// Logger brugeren ind hos OneSignal med [externalId], viser browserens
-/// push-tilladelses-prompt og returnerer subscription-id'et (eller null hvis
-/// brugeren afviser / det ikke kunne hentes).
-///
+// ── OneSignal Web SDK-bro (kun web) ───────────────────────────────────────
+
 /// Knytter brugeren til OneSignal (external_id) uden prompt. JS-helper i
 /// web/index.html.
-void platformOneSignalIdentify(String externalId) {
-  try {
-    js.context.callMethod('osIdentify', [externalId]);
-  } catch (_) {}
-}
+void platformOneSignalIdentify(String externalId) =>
+    _kald('osIdentify', externalId.toJS);
 
 /// Hvad kom der ud af at bede om push-tilladelse i browseren?
 ///
 /// [grund] er en kort kode ('forkert-adresse', 'blokeret', 'intet-abonnement'
 /// …) og [detalje] den forklaring brugeren fik at se. De to følger med, så
-/// appen kan vise HVAD der gik galt frem for "noget gik galt" — før blev de
-/// kastet væk her, og en præcis diagnose blev til en tom fejl.
+/// appen kan vise HVAD der gik galt frem for "noget gik galt".
 typedef PushPromptSvar = ({
   String? id,
   String? grund,
@@ -103,30 +157,36 @@ typedef PushPromptSvar = ({
 
 /// JS-hjælperne (osStartPrompt + osPushResult) er defineret i web/index.html.
 /// Vi starter prompten og poller resultatet, så vi slipper for at vente på en
-/// JS-Promise (holder os til samme dart:js-mønster som resten af filen).
+/// JS-Promise.
 Future<PushPromptSvar> platformOneSignalPromptAndGetId(
     String externalId) async {
-  String? tekst(Object? v) {
-    final s = v?.toString();
-    return (s == null || s.isEmpty || s == 'null') ? null : s;
+  String? felt(JSObject o, String navn) {
+    try {
+      final v = o.getProperty<JSAny?>(navn.toJS)?.dartify();
+      if (v == null) return null;
+      final s = v.toString();
+      return (s.isEmpty || s == 'null') ? null : s;
+    } catch (_) {
+      return null;
+    }
   }
 
   try {
-    js.context.callMethod('osStartPrompt', [externalId]);
+    _kald('osStartPrompt', externalId.toJS);
     // Vent op til ~90s: brugeren skal nå at trykke "Tillad" i overlayet OG
     // svare på browserens egen native popup, før id'et registreres. Terminér
     // ved 'done' (svar afgivet) eller 'blocked' (browseren har blokeret).
     for (var i = 0; i < 180; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      final res = js.context['osPushResult'];
-      final status = res == null ? null : res['status'];
+      final res = web.window.getProperty<JSObject?>('osPushResult'.toJS);
+      if (res == null) continue;
+      final status = felt(res, 'status');
       if (status == 'done' || status == 'blocked') {
-        final id = res['id'];
         return (
-          id: (id is String && id.isNotEmpty) ? id : null,
-          grund: tekst(res['grund']),
-          detalje: tekst(res['detalje']),
-          diagnose: tekst(res['diagnose']),
+          id: felt(res, 'id'),
+          grund: felt(res, 'grund'),
+          detalje: felt(res, 'detalje'),
+          diagnose: felt(res, 'diagnose'),
         );
       }
     }

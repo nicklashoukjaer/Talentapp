@@ -18,6 +18,21 @@ if ! command -v flutter >/dev/null 2>&1; then
   export PATH="$HOME/development/flutter/bin:$PATH"
 fi
 
+# ── Vagt før udrulning ───────────────────────────────────────────────────
+#
+# --wasm laver BÅDE et wasm-build og et JS-fallback, og browseren vælger
+# selv. Det betyder at en fejl i platform-laget kun rammer de browsere der
+# kan WasmGC — Android Chrome gør, iOS Safari gjorde ikke — så den slipper
+# gennem en almindelig testkørsel og gennem alt hvad man selv prøver på en
+# iPhone.
+#
+# Præcis dét skete: den betingede import spurgte efter dart.library.html,
+# som er falsk under wasm, så wasm-bygget valgte stubben og kaldte native
+# kode i en browser. Derfor køres netop den prøve under wasm, hver gang,
+# før der bygges.
+echo "==> Tjekker platform-laget under WebAssembly..."
+flutter test --platform chrome --wasm test/platform_web_test.dart
+
 # --wasm: WebAssembly (skwasm) for hurtigste grafik. Flutter laver selv et
 # JS-fallback til browsere uden WasmGC, så det er sikkert at slå til.
 echo "==> Bygger web-release (WebAssembly)..."

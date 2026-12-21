@@ -43,6 +43,85 @@ class PushSvar {
   bool get ok => resultat == PushResult.saved;
 }
 
+/// Hænger denne enhed sammen med den bruger vi sender til?
+///
+/// Det var præcis dét der manglede: brugeren slog notifikationer til, id'et
+/// blev gemt i profiles.onesignal_id — og alligevel kom der intet, fordi
+/// afsendelsen targetede et external_id som OneSignal afviste. Uden en
+/// visning af koblingen kan man ikke se forskel på "ikke tilmeldt" og
+/// "tilmeldt, men vi sender til noget andet".
+class PushKobling {
+  /// Abonnements-id'et vi har gemt i databasen. Null = intet gemt.
+  final String? gemtId;
+
+  /// Abonnements-id'et for NETOP denne browser. Null = intet abonnement.
+  final String? enhedensId;
+
+  /// `granted`, `denied`, `default` eller `mangler`.
+  final String tilladelse;
+  final bool? optedIn;
+  final String? externalId;
+
+  const PushKobling({
+    this.gemtId,
+    this.enhedensId,
+    this.tilladelse = 'mangler',
+    this.optedIn,
+    this.externalId,
+  });
+
+  bool get erBlokeret => tilladelse == 'denied';
+  bool get harAbonnement => (enhedensId ?? '').isNotEmpty;
+  bool get erGemt => (gemtId ?? '').isNotEmpty;
+
+  /// Enheden er tilmeldt OG det er dens id vi sender til.
+  bool get erKoblet => harAbonnement && gemtId == enhedensId;
+
+  /// Tilmeldt, men vi har et ANDET id gemt — typisk en gammel telefon eller
+  /// en anden browser. Beskederne går til den, ikke til denne.
+  bool get andenEnhedGemt => harAbonnement && erGemt && gemtId != enhedensId;
+
+  String get overskrift {
+    if (erBlokeret) return 'Notifikationer er blokeret';
+    if (erKoblet) return 'Denne enhed modtager notifikationer';
+    if (andenEnhedGemt) return 'En anden enhed står registreret';
+    if (harAbonnement) return 'Enheden er tilmeldt, men ikke registreret';
+    return 'Denne enhed er ikke tilmeldt';
+  }
+
+  String get forklaring {
+    if (erBlokeret) {
+      return 'Browseren eller telefonen har blokeret notifikationer for '
+          'appen. Slå dem til i indstillingerne og tryk Forny.';
+    }
+    if (erKoblet) return 'Alt er som det skal være.';
+    if (andenEnhedGemt) {
+      return 'Beskederne bliver sendt til en anden telefon eller browser. '
+          'Tryk Forny, så er det denne enhed der får dem.';
+    }
+    if (harAbonnement) {
+      return 'Enheden har et abonnement, men det nåede aldrig databasen — '
+          'så der bliver ikke sendt til den. Tryk Forny.';
+    }
+    return 'Tryk "Aktivér notifikationer" for at få besked om træninger, '
+        'kampe, afstemninger og bøder.';
+  }
+
+  /// Kort form af et id. substring ville kaste på noget kortere end otte
+  /// tegn, og en fejlsøgningslinje må aldrig være det der vælter skærmen.
+  static String _kort(String? s) {
+    if (s == null || s.isEmpty) return 'ingen';
+    return s.length <= 8 ? s : s.substring(0, 8);
+  }
+
+  /// Linjen til fejlsøgning. Samme tanke som diagnosen på fejlkortet.
+  String get teknisk => 'tilladelse=$tilladelse'
+      ', optedIn=$optedIn'
+      ', enhed=${_kort(enhedensId)}'
+      ', gemt=${_kort(gemtId)}'
+      ', externalId=${(externalId ?? '').isEmpty ? 'IKKE SAT' : 'sat'}';
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // NotificationService — push-notifikationer via OneSignal.
 //
@@ -113,6 +192,51 @@ class NotificationService {
     } catch (e) {
       debugPrint('NotificationService: identify fejlede: $e');
     }
+  }
+
+  /// Hænger denne enhed sammen med den bruger vi sender til?
+  ///
+  /// Spørger hverken om tilladelse eller viser noget. Kaldes når
+  /// Profil-fanen åbnes, så tilstanden kan vises frem for at skulle gættes.
+  static Future<PushKobling> hentKobling() async {
+    final user = supabase.auth.currentUser;
+    if (user == null) return const PushKobling();
+
+    String? gemt;
+    try {
+      final r = await supabase
+          .from('profiles')
+          .select('onesignal_id')
+          .eq('id', user.id)
+          .maybeSingle();
+      gemt = r?['onesignal_id'] as String?;
+    } catch (e) {
+      debugPrint('NotificationService: kunne ikke læse onesignal_id: $e');
+    }
+
+    if (!_erWeb) {
+      // Native: pakken svarer selv.
+      try {
+        return PushKobling(
+          gemtId: gemt,
+          enhedensId: OneSignal.User.pushSubscription.id,
+          optedIn: OneSignal.User.pushSubscription.optedIn,
+          tilladelse:
+              OneSignal.Notifications.permission ? 'granted' : 'default',
+        );
+      } catch (_) {
+        return PushKobling(gemtId: gemt);
+      }
+    }
+
+    final s = platformOneSignalStatus();
+    return PushKobling(
+      gemtId: gemt,
+      enhedensId: s.id,
+      tilladelse: s.tilladelse,
+      optedIn: s.optedIn,
+      externalId: s.externalId,
+    );
   }
 
   /// Prompter brugeren for push-tilladelse og gemmer — hvis de siger ja —

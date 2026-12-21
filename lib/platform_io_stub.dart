@@ -28,6 +28,26 @@ double platformSafeAreaBottom() => 0.0; // native håndteres af MediaQuery/SafeA
 
 // OneSignal Web SDK-broen findes kun på web; native bruger onesignal_flutter
 // direkte i NotificationService, så her er de blot no-ops.
+/// Enhedens tilstand hos OneSignal, aflæst uden at spørge brugeren om noget.
+typedef PushEnhedStatus = ({
+  /// `granted`, `denied`, `default` eller `mangler`.
+  String tilladelse,
+
+  /// Abonnements-id'et for NETOP denne browser. Null = intet abonnement.
+  String? id,
+
+  /// Er abonnementet aktivt hos OneSignal?
+  bool? optedIn,
+
+  /// Det external_id enheden er koblet til. Det er DEN kobling afsendelsen
+  /// brugte før, og som OneSignal afviste — så den er værd at kunne se.
+  String? externalId,
+});
+
+/// Native: onesignal_flutter svarer selv, så der er intet at aflæse her.
+PushEnhedStatus platformOneSignalStatus() =>
+    (tilladelse: 'mangler', id: null, optedIn: null, externalId: null);
+
 typedef PushPromptSvar = ({
   String? id,
   String? grund,

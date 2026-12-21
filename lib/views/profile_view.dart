@@ -580,11 +580,28 @@ class _NotificationCard extends StatefulWidget {
 class _NotificationCardState extends State<_NotificationCard> {
   bool _busy = false;
 
+  /// Hænger denne enhed sammen med den bruger vi sender til? Null = ikke
+  /// hentet endnu.
+  PushKobling? _kobling;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_hentKobling());
+  }
+
+  Future<void> _hentKobling() async {
+    final k = await NotificationService.hentKobling();
+    if (mounted) setState(() => _kobling = k);
+  }
+
   Future<void> _enable() async {
     setState(() => _busy = true);
     final svar = await NotificationService.requestPermissionAndSaveToken();
     if (!mounted) return;
     setState(() => _busy = false);
+    // Tilstanden kan være ændret uanset udfaldet — også når det mislykkes.
+    unawaited(_hentKobling());
 
     if (svar.ok) {
       _snack(context, 'Notifikationer aktiveret 🎾', _success);
@@ -605,6 +622,62 @@ class _NotificationCardState extends State<_NotificationCard> {
     await visPushFejl(context, svar);
   }
 
+
+  /// Status for NETOP denne enhed.
+  ///
+  /// Uden den kan man ikke se forskel på "ikke tilmeldt" og "tilmeldt, men
+  /// beskederne sendes til en anden enhed" — og det var præcis dér fejlen
+  /// sad: id'et blev gemt, men afsendelsen ramte noget andet.
+  Widget _koblingsFelt(PushKobling k) {
+    final farve = k.erKoblet
+        ? _success
+        : k.erBlokeret
+            ? _danger
+            : _gold;
+    final ikon = k.erKoblet
+        ? Icons.check_circle_outline
+        : k.erBlokeret
+            ? Icons.notifications_off_outlined
+            : Icons.warning_amber_rounded;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: farve.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: farve.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(ikon, size: 17, color: farve),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(k.overskrift,
+                  style: _body(
+                      size: 13.5, weight: FontWeight.w700, color: farve)),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Text(k.forklaring,
+              style: _body(size: 12.5, color: _textSecondary, height: 1.4)),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: SelectableText(k.teknisk,
+                  style: _body(size: 10.5, color: _textMuted)),
+            ),
+            IconButton(
+              onPressed: _busy ? null : _hentKobling,
+              icon: const Icon(Icons.refresh, size: 16, color: _textMuted),
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Tjek igen',
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -633,6 +706,10 @@ class _NotificationCardState extends State<_NotificationCard> {
               'føjet til hjemmeskærmen (iOS 16.4+).',
               style: theme.textTheme.bodySmall,
             ),
+            if (_kobling != null) ...[
+              const SizedBox(height: 14),
+              _koblingsFelt(_kobling!),
+            ],
             const SizedBox(height: 16),
             Align(
               alignment: Alignment.centerRight,
@@ -643,7 +720,11 @@ class _NotificationCardState extends State<_NotificationCard> {
                         child: CircularProgressIndicator(
                             strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.notifications_active_outlined),
-                label: Text(_busy ? 'Aktiverer…' : 'Aktivér notifikationer'),
+                label: Text(_busy
+                    ? 'Aktiverer…'
+                    : (_kobling?.harAbonnement ?? false)
+                        ? 'Forny tilmelding'
+                        : 'Aktivér notifikationer'),
               ),
             ),
           ],

@@ -80,4 +80,71 @@ void main() {
       }
     });
   });
+
+  // ── Koblingen mellem enhed og bruger ───────────────────────────────────
+  //
+  // Det var her fejlen gemte sig: id'et BLEV gemt i databasen, og alligevel
+  // kom der ingen notifikationer, fordi afsendelsen ramte et external_id
+  // OneSignal afviste. Uden den her visning kan man ikke se forskel på
+  // "ikke tilmeldt" og "tilmeldt, men vi sender et andet sted hen".
+  group('PushKobling', () {
+    const id = 'aaaaaaaa-1111-2222-3333-444444444444';
+    const andet = 'bbbbbbbb-5555-6666-7777-888888888888';
+
+    test('intet abonnement og intet gemt', () {
+      const k = PushKobling(tilladelse: 'default');
+      expect(k.harAbonnement, isFalse);
+      expect(k.erKoblet, isFalse);
+      expect(k.overskrift, 'Denne enhed er ikke tilmeldt');
+    });
+
+    test('abonnement og samme id gemt er den rigtige tilstand', () {
+      const k = PushKobling(
+          gemtId: id, enhedensId: id, tilladelse: 'granted', optedIn: true);
+      expect(k.erKoblet, isTrue);
+      expect(k.andenEnhedGemt, isFalse);
+      expect(k.overskrift, 'Denne enhed modtager notifikationer');
+    });
+
+    test('en ANDEN enhed gemt — beskederne går forbi denne', () {
+      const k = PushKobling(
+          gemtId: andet, enhedensId: id, tilladelse: 'granted');
+      expect(k.erKoblet, isFalse);
+      expect(k.andenEnhedGemt, isTrue);
+      expect(k.overskrift, 'En anden enhed står registreret');
+      expect(k.forklaring, contains('anden telefon'));
+    });
+
+    test('abonnement men intet gemt — id et nåede aldrig databasen', () {
+      const k = PushKobling(enhedensId: id, tilladelse: 'granted');
+      expect(k.harAbonnement, isTrue);
+      expect(k.erGemt, isFalse);
+      expect(k.andenEnhedGemt, isFalse);
+      expect(k.overskrift, 'Enheden er tilmeldt, men ikke registreret');
+    });
+
+    test('blokeret vejer tungere end alt andet', () {
+      const k = PushKobling(
+          gemtId: id, enhedensId: id, tilladelse: 'denied', optedIn: false);
+      expect(k.erBlokeret, isTrue);
+      expect(k.overskrift, 'Notifikationer er blokeret');
+    });
+
+    test('den tekniske linje bærer det hele og vælter ikke på korte id er', () {
+      const k = PushKobling(
+          gemtId: 'kort', enhedensId: id, tilladelse: 'granted',
+          optedIn: true, externalId: 'u-1');
+      final l = k.teknisk;
+      expect(l, contains('tilladelse=granted'));
+      expect(l, contains('optedIn=true'));
+      expect(l, contains('enhed=aaaaaaaa'));
+      expect(l, contains('gemt=kort'), reason: 'substring måtte ikke kaste');
+      expect(l, contains('externalId=sat'));
+    });
+
+    test('manglende external_id siges ligeud', () {
+      const k = PushKobling(enhedensId: id, tilladelse: 'granted');
+      expect(k.teknisk, contains('externalId=IKKE SAT'));
+    });
+  });
 }

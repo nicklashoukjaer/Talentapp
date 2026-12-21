@@ -143,6 +143,53 @@ double platformSafeAreaBottom() {
 void platformOneSignalIdentify(String externalId) =>
     _kald('osIdentify', externalId.toJS);
 
+/// Enhedens tilstand hos OneSignal, aflæst uden at spørge brugeren om noget.
+typedef PushEnhedStatus = ({
+  /// `granted`, `denied`, `default` eller `mangler`.
+  String tilladelse,
+
+  /// Abonnements-id'et for NETOP denne browser. Null = intet abonnement.
+  String? id,
+
+  /// Er abonnementet aktivt hos OneSignal?
+  bool? optedIn,
+
+  /// Det external_id enheden er koblet til. Det er DEN kobling afsendelsen
+  /// brugte før, og som OneSignal afviste — så den er værd at kunne se.
+  String? externalId,
+});
+
+/// Læser status fra JS-hjælperen osStatus i web/index.html.
+PushEnhedStatus platformOneSignalStatus() {
+  try {
+    final o = web.window.callMethod<JSObject?>('osStatus'.toJS);
+    if (o == null) {
+      return (
+        tilladelse: 'mangler',
+        id: null,
+        optedIn: null,
+        externalId: null
+      );
+    }
+    String? s(String navn) {
+      final v = o.getProperty<JSAny?>(navn.toJS)?.dartify();
+      if (v == null) return null;
+      final tekst = v.toString();
+      return (tekst.isEmpty || tekst == 'null') ? null : tekst;
+    }
+
+    final opt = o.getProperty<JSAny?>('optedIn'.toJS)?.dartify();
+    return (
+      tilladelse: s('tilladelse') ?? 'mangler',
+      id: s('id'),
+      optedIn: opt is bool ? opt : null,
+      externalId: s('externalId'),
+    );
+  } catch (_) {
+    return (tilladelse: 'mangler', id: null, optedIn: null, externalId: null);
+  }
+}
+
 /// Hvad kom der ud af at bede om push-tilladelse i browseren?
 ///
 /// [grund] er en kort kode ('forkert-adresse', 'blokeret', 'intet-abonnement'

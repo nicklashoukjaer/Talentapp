@@ -129,6 +129,30 @@
       });
     };
 
+    // Enhedens nuværende tilstand hos OneSignal, UDEN at spørge om noget.
+    // Bruges til at vise om netop denne telefon er koblet på — og om det
+    // abonnement vi har gemt i databasen stadig er dens.
+    window.osStatus = function () {
+      var ud = {
+        tilladelse: ('Notification' in window) ? Notification.permission : 'mangler',
+        id: null, token: null, optedIn: null, externalId: null
+      };
+      try {
+        var OS = window.OneSignal;
+        if (OS && OS.User) {
+          if (OS.User.PushSubscription) {
+            ud.id      = OS.User.PushSubscription.id || null;
+            ud.token   = OS.User.PushSubscription.token ? 'ja' : 'nej';
+            ud.optedIn = OS.User.PushSubscription.optedIn;
+          }
+          // external_id er den kobling afsendelsen HAR brugt, og som
+          // OneSignal afviste. Vises så man kan se om den sidder.
+          try { ud.externalId = OS.User.externalId || null; } catch (e) {}
+        }
+      } catch (e) {}
+      return ud;
+    };
+
     // Flutter (platform_io_web.dart) starter prompten via osStartPrompt() og
     // poller window.osPushResult. Selve osStartPrompt defineres i <body> sammen
     // med tilladelses-overlayet — iOS viser kun sin native prompt hvis den

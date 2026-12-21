@@ -455,3 +455,67 @@ Future<DateTime?> _showQuickDatePicker(BuildContext ctx, DateTime initial) {
     ),
   );
 }
+
+/// Fejlkortet. Forklaringen øverst, browserens tekniske tilstand nederst,
+/// og en knap der kopierer det hele — så den kan sendes videre i stedet
+/// for at blive skrevet af fra en telefonskærm.
+Future<void> visPushFejl(BuildContext context, PushSvar svar) async {
+  final forklaring = svar.detalje ??
+      'Notifikationer kunne ikke slås til, og browseren oplyste ikke '
+          'hvorfor.';
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: _surfaceDark,
+      title: Row(children: [
+        const Icon(Icons.notifications_off_outlined, color: _gold, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text('Notifikationer blev ikke slået til',
+              style: _body(size: 15.5, weight: FontWeight.w700)),
+        ),
+      ]),
+      content: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(forklaring,
+                style: _body(size: 13.5, color: _textSecondary, height: 1.45)),
+            if (svar.diagnose != null) ...[
+              const SizedBox(height: 14),
+              Text('TEKNISK',
+                  style: _body(
+                      size: 10.5,
+                      weight: FontWeight.w700,
+                      spacing: 1,
+                      color: _textMuted)),
+              const SizedBox(height: 4),
+              SelectableText(svar.diagnose!,
+                  style: _body(size: 11, color: _textMuted, height: 1.4)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        if (svar.diagnose != null)
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(
+                  text: '${svar.grund}: $forklaring\n${svar.diagnose}'));
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (context.mounted) _snack(context, 'Kopieret', _success);
+            },
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('Kopiér'),
+            style: TextButton.styleFrom(foregroundColor: _textSecondary),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          style: TextButton.styleFrom(foregroundColor: _neon),
+          child: const Text('Luk'),
+        ),
+      ],
+    ),
+  );
+}

@@ -88,24 +88,61 @@ void platformOneSignalIdentify(String externalId) {
   } catch (_) {}
 }
 
+/// Hvad kom der ud af at bede om push-tilladelse i browseren?
+///
+/// [grund] er en kort kode ('forkert-adresse', 'blokeret', 'intet-abonnement'
+/// …) og [detalje] den forklaring brugeren fik at se. De to følger med, så
+/// appen kan vise HVAD der gik galt frem for "noget gik galt" — før blev de
+/// kastet væk her, og en præcis diagnose blev til en tom fejl.
+typedef PushPromptSvar = ({
+  String? id,
+  String? grund,
+  String? detalje,
+  String? diagnose,
+});
+
 /// JS-hjælperne (osStartPrompt + osPushResult) er defineret i web/index.html.
 /// Vi starter prompten og poller resultatet, så vi slipper for at vente på en
 /// JS-Promise (holder os til samme dart:js-mønster som resten af filen).
-Future<String?> platformOneSignalPromptAndGetId(String externalId) async {
+Future<PushPromptSvar> platformOneSignalPromptAndGetId(
+    String externalId) async {
+  String? tekst(Object? v) {
+    final s = v?.toString();
+    return (s == null || s.isEmpty || s == 'null') ? null : s;
+  }
+
   try {
     js.context.callMethod('osStartPrompt', [externalId]);
     // Vent op til ~90s: brugeren skal nå at trykke "Tillad" i overlayet OG
-    // svare på iOS' egen native popup, før id'et registreres. Terminér ved
-    // 'done' (svar afgivet) eller 'blocked' (browseren har blokeret).
+    // svare på browserens egen native popup, før id'et registreres. Terminér
+    // ved 'done' (svar afgivet) eller 'blocked' (browseren har blokeret).
     for (var i = 0; i < 180; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       final res = js.context['osPushResult'];
       final status = res == null ? null : res['status'];
       if (status == 'done' || status == 'blocked') {
         final id = res['id'];
-        return (id is String && id.isNotEmpty) ? id : null;
+        return (
+          id: (id is String && id.isNotEmpty) ? id : null,
+          grund: tekst(res['grund']),
+          detalje: tekst(res['detalje']),
+          diagnose: tekst(res['diagnose']),
+        );
       }
     }
-  } catch (_) {}
-  return null;
+    // Hverken ja eller nej inden for 90 sekunder.
+    return (
+      id: null,
+      grund: 'intet-svar',
+      detalje: 'Der kom ikke noget svar fra browseren inden for 90 sekunder.',
+      diagnose: null,
+    );
+  } catch (e) {
+    return (
+      id: null,
+      grund: 'bro-fejl',
+      detalje: 'Kunne ikke tale med browserens notifikations-kode: $e',
+      diagnose: null,
+    );
+  }
 }

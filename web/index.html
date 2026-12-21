@@ -476,6 +476,113 @@
           'til <b>Tillad</b>, genindlæs og prøv igen.';
       }
 
+      // Den adresse OneSignal er sat op til. Står appen på en ANDEN, nægter
+      // OneSignal at oprette et abonnement — "restrict_origin" er slået til
+      // i deres dashboard. Det er usynligt udefra og ligner en teknisk fejl
+      // på telefonen, så det tjekkes først og siges ligeud.
+      var OS_ORIGIN = 'https://de-talentlose.vercel.app';
+
+      // Alt browseren kan fortælle om sin egen push-tilstand. Samles ét sted,
+      // så den der skal rette fejlen får tal frem for "noget gik galt".
+      function osDiagnose() {
+        var d = {
+          platform: osPlatform(),
+          installeret: osStandalone(),
+          origin: (location && location.origin) || '?',
+          forventetOrigin: OS_ORIGIN,
+          sikkerKontekst: (typeof isSecureContext !== 'undefined')
+            ? isSecureContext : null,
+          tilladelse: ('Notification' in window) ? Notification.permission : 'mangler',
+          harNotification: 'Notification' in window,
+          harPushManager: 'PushManager' in window,
+          harServiceWorker: ('serviceWorker' in navigator),
+          workerRegistreret: null,
+          osId: null, osToken: null, osOptedIn: null
+        };
+        try {
+          var OS = window.OneSignal;
+          if (OS && OS.User && OS.User.PushSubscription) {
+            d.osId      = OS.User.PushSubscription.id || null;
+            d.osToken   = OS.User.PushSubscription.token ? 'ja' : 'nej';
+            d.osOptedIn = OS.User.PushSubscription.optedIn;
+          }
+        } catch (e) {}
+        return d;
+      }
+
+      /// Diagnosen som en linje der kan læses højt i telefonen.
+      function osDiagnoseTekst(d) {
+        return 'platform=' + d.platform +
+          ', installeret=' + d.installeret +
+          ', origin=' + d.origin +
+          ', https=' + d.sikkerKontekst +
+          ', tilladelse=' + d.tilladelse +
+          ', PushManager=' + d.harPushManager +
+          ', serviceWorker=' + d.harServiceWorker +
+          ', workerRegistreret=' + d.workerRegistreret +
+          ', osId=' + (d.osId ? 'ja' : 'nej') +
+          ', osToken=' + d.osToken +
+          ', optedIn=' + d.osOptedIn;
+      }
+
+      /// De tilfælde hvor det slet ikke KAN lykkes. Returnerer en forklaring,
+      /// eller null hvis der ikke er noget i vejen. Tjekkes FØR prompten, så
+      /// brugeren ikke bliver bedt om tilladelse til noget der ikke virker.
+      function osForhindring(d) {
+        if (!d.harNotification || !d.harPushManager) {
+          // Rådet skal passe til den telefon man står med. At bede en
+          // Android-bruger prøve Safari på iPhone er ikke hjælp.
+          var raad;
+          if (d.platform === 'android') {
+            // Sker typisk i en indlejret browser — Facebook, Instagram,
+            // Messenger — eller i en browser uden push.
+            raad = '<br><br>Åbnede du appen fra et link i Facebook, ' +
+              'Messenger eller lignende, bruger den en indbygget browser ' +
+              'der ikke kan notifikationer. Tryk på de tre prikker og vælg ' +
+              '<b>Åbn i Chrome</b>, og prøv igen derfra.';
+          } else if (d.platform === 'ios') {
+            raad = d.installeret
+              ? '<br><br>Prøv at slette appen fra hjemmeskærmen og lægge ' +
+                'den på igen fra Safari: Del → <b>Føj til hjemmeskærm</b>.'
+              : '<br><br>På iPhone virker det kun når siden ligger på ' +
+                'hjemmeskærmen: Del → <b>Føj til hjemmeskærm</b>, og åbn ' +
+                'derfra.';
+          } else {
+            raad = '<br><br>Prøv en nyere browser — Chrome, Edge eller ' +
+              'Firefox — eller åbn appen på din telefon.';
+          }
+          return {
+            grund: 'ingen-push-stoette',
+            tekst: 'Denne browser kan ikke tage imod notifikationer.' + raad
+          };
+        }
+        if (d.sikkerKontekst === false) {
+          return {
+            grund: 'usikker-forbindelse',
+            tekst: 'Siden er ikke åbnet over en sikker forbindelse (https), ' +
+              'og notifikationer kræver det.'
+          };
+        }
+        if (!d.harServiceWorker) {
+          return {
+            grund: 'ingen-serviceworker',
+            tekst: 'Browseren tillader ikke service workers. Det sker typisk ' +
+              'i privat/inkognito-tilstand — prøv i et almindeligt vindue.'
+          };
+        }
+        if (d.origin !== d.forventetOrigin) {
+          return {
+            grund: 'forkert-adresse',
+            tekst: 'Appen er åbnet på <b>' + d.origin + '</b>, men ' +
+              'notifikationer er kun sat op til <b>' + d.forventetOrigin +
+              '</b>.<br><br>Åbn appen på den adresse og prøv igen. ' +
+              '(Er adressen skiftet med vilje, skal den rettes i OneSignal ' +
+              'under Web Push → Site URL.)'
+          };
+        }
+        return null;
+      }
+
       // Og hvad gør hun, hvis prompten kom frem men blev afvist?
       function osAfvistTekst(perm) {
         return 'Der blev ikke givet tilladelse (status: <b>' + perm +
@@ -486,14 +593,48 @@
       window.osStartPrompt = function (externalId) {
         window.osPushResult = { status: 'pending', id: null };
         window.__osExternalId = externalId || null;
-        var perm = ('Notification' in window) ? Notification.permission : 'default';
-        if (perm === 'granted') { finishAfterGrant(); return; }
+
+        // Er der noget der gør det umuligt, siges det NU frem for at bede om
+        // en tilladelse der alligevel ikke kan bruges til noget.
+        var d = osDiagnose();
+        var svar = navigator.serviceWorker
+          ? navigator.serviceWorker.getRegistration('/push/onesignal/')
+          : Promise.resolve(null);
+        Promise.resolve(svar).catch(function () { return null; })
+          .then(function (reg) {
+            d.workerRegistreret = reg ? 'ja' : 'nej';
+            var h = osForhindring(d);
+            if (h) {
+              titleEl.textContent = 'Notifikationer kan ikke slås til her';
+              allowEl.style.display = 'block';
+              allowEl.textContent = 'Luk';
+              cancelEl.style.display = 'none';
+              allowEl.onclick = hide;
+              show();
+              fail(h.tekst, h.grund, d);
+              return;
+            }
+            fortsaetPrompt(d);
+          });
+      };
+
+      function fortsaetPrompt(d) {
+        var perm = d.tilladelse === 'mangler' ? 'default' : d.tilladelse;
+        if (perm === 'granted') { finishAfterGrant(d); return; }
         if (perm === 'denied') {
           titleEl.textContent = 'Notifikationer er blokeret';
           textEl.innerHTML = osBlokeretTekst();
           allowEl.textContent = 'OK';
           cancelEl.style.display = 'none';
-          allowEl.onclick = function () { hide(); window.osPushResult = { status: 'blocked', id: null }; };
+          allowEl.onclick = function () {
+            hide();
+            window.osPushResult = {
+              status: 'blocked', id: null, grund: 'blokeret',
+              detalje: 'Notifikationer er blokeret for appen i ' +
+                'telefonens/browserens indstillinger.',
+              diagnose: osDiagnoseTekst(d)
+            };
+          };
           show();
           return;
         }
@@ -502,9 +643,9 @@
         textEl.textContent = 'Få besked om nye træninger, kampe, afstemninger og bøder direkte på telefonen.';
         allowEl.textContent = 'Tillad notifikationer';
         cancelEl.style.display = 'block';
-        allowEl.onclick = onAllow;
+        allowEl.onclick = function () { onAllow(d); };
         show();
-      };
+      }
 
       // Viser en "vent"-tilstand mens vi arbejder.
       function working(msg) {
@@ -517,17 +658,33 @@
 
       // Viser en fejl/diagnostik i kortet OG afslutter Flutter-pollingen, så
       // brugeren kan læse den præcise årsag op (i stedet for kun en rød besked).
-      function fail(msg) {
+      // Viser fejlen OG sender grunden med tilbage til Flutter.
+      //
+      // Før satte den kun { status:'done', id:null }. Flutter så et manglende
+      // id, oversatte det til "tilladelse ikke givet" og lagde sin egen
+      // generiske besked oven på kortet — så den præcise diagnose, der stod
+      // lige her, blev kastet væk.
+      function fail(msg, grund, diag) {
         titleEl.textContent = 'Det lykkedes ikke';
-        textEl.innerHTML = msg;
+        textEl.innerHTML = msg +
+          (diag ? '<br><br><span style="font-size:11px;color:#8B8079">' +
+                  osDiagnoseTekst(diag) + '</span>' : '');
         allowEl.style.display = 'block';
         allowEl.textContent = 'Luk';
         allowEl.onclick = hide;
         cancelEl.style.display = 'none';
-        window.osPushResult = { status: 'done', id: null };
+        window.osPushResult = {
+          status: 'done',
+          id: null,
+          grund: grund || 'ukendt',
+          // Teksten uden markup, så den kan vises i appen og kopieres.
+          detalje: String(msg).replace(/<br\s*\/?>/gi, ' ')
+                              .replace(/<[^>]+>/g, ''),
+          diagnose: diag ? osDiagnoseTekst(diag) : null
+        };
       }
 
-      function onAllow() {
+      function onAllow(d) {
         working();
         // Kald iPhones NATIVE prompt direkte og synkront her i klik-handleren.
         // (OneSignals egen requestPermission laver async-arbejde først og taber
@@ -537,16 +694,19 @@
         catch (e) { p = Promise.reject(e); }
         Promise.resolve(p).then(function (perm) {
           if (perm === 'granted') {
-            finishAfterGrant();
+            finishAfterGrant(d);
           } else {
-            fail(osAfvistTekst(perm));
+            d.tilladelse = perm;
+            fail(osAfvistTekst(perm), 'afvist', d);
           }
         }).catch(function (e) {
-          fail('Popup kunne ikke vises (' + ((e && e.message) || 'ukendt fejl') + ').');
+          fail('Popup kunne ikke vises (' + ((e && e.message) || 'ukendt fejl') +
+               ').', 'popup-fejlede', d);
         });
       }
 
-      function finishAfterGrant() {
+      function finishAfterGrant(d) {
+        d = d || osDiagnose();
         working('Tilmelder til notifikationer…');
         window.OneSignalDeferred = window.OneSignalDeferred || [];
         window.OneSignalDeferred.push(async function (OneSignal) {
@@ -574,21 +734,30 @@
               return;
             }
           } catch (e) {
-            fail('Teknisk fejl efter tilladelse: ' + ((e && e.message) || 'ukendt') + '.');
+            fail('Teknisk fejl efter tilladelse: ' +
+                 ((e && e.message) || 'ukendt') + '.', 'undtagelse', osDiagnose());
             return;
           }
-          // Tilladelse givet, men intet subscription-id → OneSignal fuldførte
-          // ikke tilmeldingen. Vis teknisk tilstand så vi kan diagnosticere.
-          var perm = ('Notification' in window) ? Notification.permission : '?';
-          fail('Tilladelsen blev givet ✅, men OneSignal kunne ikke fuldføre ' +
-               'tilmeldingen.<br><br>Teknisk: <b>perm=' + perm +
-               ', optedIn=' + optedIn + ', token=' + (token ? 'ja' : 'nej') +
-               '</b><br><br>Det peger på OneSignal-opsætningen (Web Push / Site ' +
-               'URL for domænet) — ikke din telefon. Vis denne besked til supporten.');
+          // Tilladelse givet, men intet subscription-id. Så er det ikke
+          // telefonen der siger nej — det er OneSignal der ikke fuldfører.
+          var frisk = osDiagnose();
+          frisk.workerRegistreret = d.workerRegistreret;
+          frisk.osToken = token ? 'ja' : 'nej';
+          frisk.osOptedIn = optedIn;
+          fail('Tilladelsen blev givet ✅, men tilmeldingen blev ikke ' +
+               'fuldført.<br><br>Det peger på opsætningen hos OneSignal — ' +
+               'ikke på din telefon. Vis linjen herunder til den der passer ' +
+               'appen.', 'intet-abonnement', frisk);
         });
       }
 
-      cancelEl.onclick = function () { hide(); window.osPushResult = { status: 'done', id: null }; };
+      cancelEl.onclick = function () {
+        hide();
+        window.osPushResult = {
+          status: 'done', id: null, grund: 'annulleret',
+          detalje: 'Du trykkede "Ikke nu".', diagnose: null
+        };
+      };
     })();
   </script>
 

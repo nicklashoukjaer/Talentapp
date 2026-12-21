@@ -28,5 +28,14 @@ double platformSafeAreaBottom() => 0.0; // native håndteres af MediaQuery/SafeA
 
 // OneSignal Web SDK-broen findes kun på web; native bruger onesignal_flutter
 // direkte i NotificationService, så her er de blot no-ops.
-Future<String?> platformOneSignalPromptAndGetId(String externalId) async => null;
+typedef PushPromptSvar = ({
+  String? id,
+  String? grund,
+  String? detalje,
+  String? diagnose,
+});
+
+Future<PushPromptSvar> platformOneSignalPromptAndGetId(
+        String externalId) async =>
+    (id: null, grund: 'ikke-web', detalje: null, diagnose: null);
 void platformOneSignalIdentify(String externalId) {}

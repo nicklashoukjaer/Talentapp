@@ -20,6 +20,29 @@ enum PushResult {
   error,
 }
 
+/// Svaret fra [NotificationService.requestPermissionAndSaveToken].
+///
+/// Bærer en forklaring med, ikke kun en kategori. Skærmen viste før
+/// "Noget gik galt. Prøv igen senere." uanset hvad der var galt — og den
+/// besked kan man hverken handle på eller fejlsøge ud fra. De præcise
+/// årsager fandtes allerede inde i browseren; de blev bare tabt på vejen.
+class PushSvar {
+  final PushResult resultat;
+
+  /// Kort kode, fx `forkert-adresse`, `blokeret`, `intet-abonnement`.
+  final String? grund;
+
+  /// Forklaringen til brugeren, i hele sætninger.
+  final String? detalje;
+
+  /// Browserens tekniske tilstand, til den der skal rette fejlen.
+  final String? diagnose;
+
+  const PushSvar(this.resultat, {this.grund, this.detalje, this.diagnose});
+
+  bool get ok => resultat == PushResult.saved;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // NotificationService — push-notifikationer via OneSignal.
 //
@@ -86,23 +109,35 @@ class NotificationService {
   /// notifikationer"-knappen i Profil-fanen, hvor returværdien bruges til at
   /// vise feedback. Fejler aldrig hårdt: push er "nice to have" og må aldrig
   /// vælte UI'et.
-  static Future<PushResult> requestPermissionAndSaveToken() async {
-    if (!isConfigured) return PushResult.notConfigured;
+  static Future<PushSvar> requestPermissionAndSaveToken() async {
+    if (!isConfigured) return const PushSvar(PushResult.notConfigured);
     final user = supabase.auth.currentUser;
-    if (user == null) return PushResult.noUser;
+    if (user == null) return const PushSvar(PushResult.noUser);
 
     try {
       String? subId;
+      String? grund;
+      String? detalje;
+      String? diagnose;
 
       if (platformIsWeb()) {
         // Web: JS-broen logger ind, viser prompten og venter på subscription-id.
-        subId = await platformOneSignalPromptAndGetId(user.id);
+        final svar = await platformOneSignalPromptAndGetId(user.id);
+        subId = svar.id;
+        grund = svar.grund;
+        detalje = svar.detalje;
+        diagnose = svar.diagnose;
       } else {
         // Native: knyt OneSignal-bruger til vores Supabase-bruger-id…
         OneSignal.login(user.id);
         // …vis system-prompten (true = fallback hvis tidligere afvist)…
         final accepted = await OneSignal.Notifications.requestPermission(true);
-        if (!accepted) return PushResult.denied;
+        if (!accepted) {
+          return const PushSvar(PushResult.denied,
+              grund: 'afvist',
+              detalje: 'Tilladelsen blev ikke givet. Du kan slå den til under '
+                  'telefonens indstillinger for appen.');
+        }
         // …id'et er ikke altid klar straks efter ja; prøv et par gange.
         for (var i = 0; i < 6; i++) {
           subId = OneSignal.User.pushSubscription.id;
@@ -111,16 +146,36 @@ class NotificationService {
         }
       }
 
-      if (subId == null || subId.isEmpty) return PushResult.denied;
+      if (subId == null || subId.isEmpty) {
+        return PushSvar(PushResult.denied,
+            grund: grund ?? 'intet-abonnement',
+            detalje: detalje ??
+                'Browseren fuldførte ikke tilmeldingen til notifikationer.',
+            diagnose: diagnose);
+      }
 
-      await supabase
-          .from('profiles')
-          .update({'onesignal_id': subId})
-          .eq('id', user.id);
-      return PushResult.saved;
+      // Selve skrivningen er en SELVSTÆNDIG fejlkilde. Slog den fejl, var
+      // tilmeldingen i browseren lykkedes — det skal ikke se ud som om
+      // brugeren sagde nej.
+      try {
+        await supabase
+            .from('profiles')
+            .update({'onesignal_id': subId})
+            .eq('id', user.id);
+      } catch (e) {
+        debugPrint('NotificationService: kunne ikke gemme push-id: $e');
+        return PushSvar(PushResult.error,
+            grund: 'kunne-ikke-gemmes',
+            detalje: 'Notifikationer blev slået til i browseren, men id\'et '
+                'kunne ikke gemmes i databasen. Prøv igen om lidt.',
+            diagnose: '$e');
+      }
+      return PushSvar(PushResult.saved, diagnose: diagnose);
     } catch (e) {
       debugPrint('NotificationService: push-token kunne ikke gemmes: $e');
-      return PushResult.error;
+      return PushSvar(PushResult.error,
+          grund: 'undtagelse', detalje: 'Uventet fejl undervejs.',
+          diagnose: '$e');
     }
   }
 }

@@ -582,27 +582,29 @@ class _NotificationCardState extends State<_NotificationCard> {
 
   Future<void> _enable() async {
     setState(() => _busy = true);
-    final result = await NotificationService.requestPermissionAndSaveToken();
+    final svar = await NotificationService.requestPermissionAndSaveToken();
     if (!mounted) return;
     setState(() => _busy = false);
-    switch (result) {
-      case PushResult.saved:
-        _snack(context, 'Notifikationer aktiveret 🎾', Colors.green);
-      case PushResult.denied:
-        _snack(context,
-            'Tilladelse blev ikke givet. Tjek browserens/telefonens '
-            'notifikations-indstillinger og prøv igen.',
-            Colors.orange);
-      case PushResult.notConfigured:
-        _snack(context,
-            'Notifikationer er ikke konfigureret endnu (mangler App ID).',
-            Colors.orange);
-      case PushResult.noUser:
-        _snack(context, 'Du skal være logget ind.', Colors.orange);
-      case PushResult.error:
-        _snack(context, 'Noget gik galt. Prøv igen senere.', Colors.red);
+
+    if (svar.ok) {
+      _snack(context, 'Notifikationer aktiveret 🎾', _success);
+      return;
     }
+    if (svar.resultat == PushResult.notConfigured) {
+      _snack(context, 'Notifikationer er ikke sat op endnu (mangler App ID).',
+          _gold);
+      return;
+    }
+    if (svar.resultat == PushResult.noUser) {
+      _snack(context, 'Du skal være logget ind.', _gold);
+      return;
+    }
+    // Alt andet: vis HVAD der gik galt. En snack på to linjer kunne ikke
+    // bære forklaringen, og "noget gik galt" kan man hverken handle på
+    // eller fejlsøge ud fra.
+    await visPushFejl(context, svar);
   }
+
 
   @override
   Widget build(BuildContext context) {

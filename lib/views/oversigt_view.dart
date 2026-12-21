@@ -2339,26 +2339,26 @@ class _PushBannerState extends State<_PushBanner> {
 
   Future<void> _slaaTil() async {
     setState(() => _busy = true);
-    final result = await NotificationService.requestPermissionAndSaveToken();
+    final svar = await NotificationService.requestPermissionAndSaveToken();
     if (!mounted) return;
     setState(() => _busy = false);
-    switch (result) {
-      case PushResult.saved:
-        setState(() => _harPush = true);
-        _snack(context, 'Notifikationer aktiveret 🎾', _success);
-      case PushResult.denied:
-        _snack(
-            context,
-            'Tilladelse blev ikke givet. Tjek browserens eller telefonens '
-            'notifikations-indstillinger og prøv igen.',
-            _gold);
-      case PushResult.notConfigured:
-        _snack(context, 'Notifikationer er ikke sat op endnu.', _gold);
-      case PushResult.noUser:
-        _snack(context, 'Du skal være logget ind.', _gold);
-      case PushResult.error:
-        _snack(context, 'Noget gik galt. Prøv igen senere.', _danger);
+
+    if (svar.ok) {
+      setState(() => _harPush = true);
+      _snack(context, 'Notifikationer aktiveret 🎾', _success);
+      return;
     }
+    if (svar.resultat == PushResult.notConfigured) {
+      _snack(context, 'Notifikationer er ikke sat op endnu.', _gold);
+      return;
+    }
+    if (svar.resultat == PushResult.noUser) {
+      _snack(context, 'Du skal være logget ind.', _gold);
+      return;
+    }
+    // Samme fejlkort som i Min profil — ét sted, så de to indgange ikke
+    // kan nå at sige hver sit om den samme fejl.
+    await visPushFejl(context, svar);
   }
 
   @override

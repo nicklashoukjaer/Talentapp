@@ -423,6 +423,65 @@
       function show() { overlay.style.display = 'flex'; }
       function hide() { overlay.style.display = 'none'; }
 
+      // Hvilket styresystem? Teksterne herunder var skrevet til iPhone og
+      // sagde "hold på app-ikonet → Fjern app" og "åbn i Safari". På en
+      // Android findes ingen af delene, så en bruger der én gang havde
+      // sagt nej, fik en vejledning hun umuligt kunne følge — og måtte
+      // konkludere at notifikationer ikke virker på Android.
+      function osPlatform() {
+        var ua = navigator.userAgent || '';
+        if (/Android/i.test(ua)) return 'android';
+        if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+        // iPadOS 13+ melder sig som Mac med berøringsskærm.
+        if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return 'ios';
+        return 'other';
+      }
+
+      // Kører siden som installeret app frem for i en browserfane? På
+      // Android ligger tilladelsen så under systemets app-indstillinger og
+      // ikke under adresselinjen.
+      function osStandalone() {
+        try {
+          return window.matchMedia('(display-mode: standalone)').matches ||
+                 window.navigator.standalone === true;
+        } catch (e) { return false; }
+      }
+
+      // Hvad skal brugeren gøre for at slå en blokeret tilladelse til igen?
+      function osBlokeretTekst() {
+        var p = osPlatform();
+        if (p === 'android') {
+          return osStandalone()
+            ? 'Android har blokeret notifikationer for appen. Sådan slår du ' +
+              'dem til igen:<br><br>' +
+              '1) Åbn <b>Indstillinger</b> → <b>Apps</b> → <b>De Talentløse</b>.' +
+              '<br>2) Vælg <b>Notifikationer</b> og slå dem til.' +
+              '<br>3) Kom tilbage hertil og prøv igen.'
+            : 'Chrome har blokeret notifikationer for siden. Sådan slår du ' +
+              'dem til igen:<br><br>' +
+              '1) Tryk på ikonet til venstre for adressen (hængelås eller ⚙︎).' +
+              '<br>2) Vælg <b>Tilladelser</b> → <b>Notifikationer</b> → ' +
+              '<b>Tillad</b>.' +
+              '<br>3) Genindlæs siden og prøv igen.';
+        }
+        if (p === 'ios') {
+          return 'Din iPhone har blokeret notifikationer for appen. Sådan ' +
+            'nulstiller du:<br><br>' +
+            '1) Hold på app-ikonet → <b>Fjern app</b> → <b>Slet</b>.' +
+            '<br>2) Åbn siden i Safari → Del → <b>Føj til hjemmeskærm</b>.' +
+            '<br>3) Åbn fra ikonet og prøv igen.';
+        }
+        return 'Browseren har blokeret notifikationer for siden. Tryk på ' +
+          'hængelåsen til venstre for adressen, sæt <b>Notifikationer</b> ' +
+          'til <b>Tillad</b>, genindlæs og prøv igen.';
+      }
+
+      // Og hvad gør hun, hvis prompten kom frem men blev afvist?
+      function osAfvistTekst(perm) {
+        return 'Der blev ikke givet tilladelse (status: <b>' + perm +
+          '</b>).<br><br>' + osBlokeretTekst();
+      }
+
       // Kaldes fra Flutter (platform_io_web.dart) via js-interop.
       window.osStartPrompt = function (externalId) {
         window.osPushResult = { status: 'pending', id: null };
@@ -431,11 +490,7 @@
         if (perm === 'granted') { finishAfterGrant(); return; }
         if (perm === 'denied') {
           titleEl.textContent = 'Notifikationer er blokeret';
-          textEl.innerHTML =
-            'Din iPhone har blokeret notifikationer for appen. Sådan nulstiller du:' +
-            '<br><br>1) Hold på app-ikonet → <b>Fjern app</b> → <b>Slet</b>.' +
-            '<br>2) Åbn siden i Safari → Del → <b>Føj til hjemmeskærm</b>.' +
-            '<br>3) Åbn fra ikonet og prøv igen.';
+          textEl.innerHTML = osBlokeretTekst();
           allowEl.textContent = 'OK';
           cancelEl.style.display = 'none';
           allowEl.onclick = function () { hide(); window.osPushResult = { status: 'blocked', id: null }; };
@@ -454,7 +509,8 @@
       // Viser en "vent"-tilstand mens vi arbejder.
       function working(msg) {
         titleEl.textContent = 'Vent et øjeblik…';
-        textEl.textContent = msg || 'Bekræft i iPhones popup, hvis den kommer frem.';
+        textEl.textContent = msg ||
+          'Bekræft i browserens popup, hvis den kommer frem.';
         allowEl.style.display = 'none';
         cancelEl.style.display = 'none';
       }
@@ -483,9 +539,7 @@
           if (perm === 'granted') {
             finishAfterGrant();
           } else {
-            fail('iPhone gav ikke tilladelse (status: <b>' + perm + '</b>).<br><br>' +
-                 'Nulstil sådan: hold på app-ikonet → <b>Fjern app</b> → <b>Slet</b>. ' +
-                 'Åbn siden i Safari → Del → <b>Føj til hjemmeskærm</b>. Åbn fra ikonet og prøv igen.');
+            fail(osAfvistTekst(perm));
           }
         }).catch(function (e) {
           fail('Popup kunne ikke vises (' + ((e && e.message) || 'ukendt fejl') + ').');

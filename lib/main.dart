@@ -76,13 +76,16 @@ Future<void> main() async {
   pendingPasswordRecovery = Uri.base.fragment.contains('type=recovery');
   // Invitations-link: .../?invite=<token>. Gemmes så det overlever at
   // Supabase-SDK'et rydder URL'en, og at brugeren skal bekræfte sin mail.
-  final inviteParam = Uri.base.queryParameters['invite'];
-  if (inviteParam != null && inviteParam.trim().isNotEmpty) {
-    pendingInvite = inviteParam.trim();
+  final inviteParam = inviteTokenFra(Uri.base);
+  if (inviteParam != null) {
+    pendingInvite = inviteParam;
     platformStorageSet('pending_invite', pendingInvite!);
   } else {
     final gemt = platformStorageGet('pending_invite');
-    pendingInvite = (gemt != null && gemt.isNotEmpty) ? gemt : null;
+    // Et gemt token valideres også: ligger der skrald fra en gammel
+    // udgave, skal det ikke sendes videre til databasen.
+    pendingInvite =
+        (gemt != null && erUuid(gemt.trim())) ? gemt.trim() : null;
   }
   if (_supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty) {
     runApp(const _MissingEnvApp());

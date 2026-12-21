@@ -25,6 +25,31 @@ String _fmtDateTime(DateTime d) {
   return '${two(l.day)}.${two(l.month)}.${l.year} ${two(l.hour)}:${two(l.minute)}';
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Invitations-links
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Token'et fra et invitations-link, eller null hvis der ikke er et gyldigt.
+///
+/// Linket ser sådan ud: `https://…/?invite=<uuid>`. Tokenet valideres HER og
+/// ikke i databasen, fordi en forvansket adresse — et afkortet link i en
+/// sms, et ekstra tegn fra en mail-klient — ellers gav en rå Postgres-fejl
+/// om ugyldig uuid-syntaks oppe i ansigtet på den der skulle oprette sig.
+///
+/// Lagt uden for main() så den kan prøves af: det er den eneste del af
+/// flowet der kan læse en adresse forkert.
+String? inviteTokenFra(Uri url) {
+  final raa = url.queryParameters['invite']?.trim();
+  if (raa == null || raa.isEmpty) return null;
+  return erUuid(raa) ? raa : null;
+}
+
+/// Ser teksten ud som et uuid? Otte-fire-fire-fire-tolv hexadecimaler.
+bool erUuid(String s) => RegExp(
+        r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+        r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+    .hasMatch(s);
+
 const _ugedage = [
   'mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag', 'lørdag', 'søndag'
 ];

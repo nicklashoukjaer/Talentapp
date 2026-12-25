@@ -574,6 +574,13 @@ Future<void> visInvitationsLink(
                   'en bruger på $hold, og det virker ÉN gang — bliver det delt '
                   'videre, kan nummer to ikke bruge det.',
                   style: _body(size: 13, color: _textSecondary, height: 1.45)),
+              const SizedBox(height: 8),
+              // Siges ligeud, for ellers sender man det gamle link videre i
+              // god tro og undrer sig over at det ikke virker.
+              Text(
+                  'Tidligere links til $hold er samtidig sat ud af kraft. '
+                  'Det er kun dette, der gælder nu.',
+                  style: _body(size: 12, color: _textMuted, height: 1.4)),
               const SizedBox(height: 14),
               Container(
                 width: double.infinity,

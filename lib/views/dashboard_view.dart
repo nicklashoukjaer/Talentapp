@@ -1420,12 +1420,15 @@ class _MembersAdminViewState extends State<_MembersAdminView> {
   /// fælles klubkode: linket virker én gang, så det ikke kan deles videre.
   Future<void> _inviterTilHold(String gid) async {
     try {
-      final row = await supabase
-          .from('invites')
-          .insert({'group_id': gid, 'oprettet_af': widget.currentUserId})
-          .select('token')
-          .single();
-      final link = '$_passwordResetRedirect/?invite=${row['token']}';
+      // Gennem RPC'en og ikke et insert: den annullerer samtidig holdets
+      // tidligere ubrugte links, så der kun er ÉT gyldigt ad gangen. Gjorde
+      // skærmen det i to trin, kunne den nå at oprette det nye og fejle på
+      // annulleringen — og så stod vi med to gyldige links og troede der
+      // var ét.
+      final token = await supabase.rpc('opret_invite', params: {
+        'p_group_id': gid,
+      });
+      final link = '$_passwordResetRedirect/?invite=$token';
       if (!mounted) return;
       // Ingen kopiering her: efter await'et ovenfor har browseren mistet
       // brugerens aktivering, og skrivningen til udklipsholderen kan blive

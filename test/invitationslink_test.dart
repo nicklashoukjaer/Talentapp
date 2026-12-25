@@ -107,4 +107,14 @@ void main() {
     expect(find.textContaining('oprette en bruger'), findsOneWidget);
     expect(find.textContaining('ÉN gang'), findsOneWidget);
   });
+
+  // Uden den linje sender man det gamle link videre i god tro og undrer sig
+  // over at det ikke virker.
+  testWidgets('dialogen siger at de gamle links er sat ud af kraft',
+      (tester) async {
+    _lytPaaUdklipsholder(tester);
+    await aabn(tester);
+    expect(find.textContaining('sat ud af kraft'), findsOneWidget);
+    expect(find.textContaining('kun dette, der gælder'), findsOneWidget);
+  });
 }

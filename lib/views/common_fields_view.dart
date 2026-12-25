@@ -519,3 +519,102 @@ Future<void> visPushFejl(BuildContext context, PushSvar svar) async {
     ),
   );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Invitations-link
+//
+// Dialogen SAGDE før "Linket er kopieret" — som en påstand. Kopieringen skete
+// efter et await (indsættelsen i databasen), og på web har browseren da
+// mistet brugerens aktivering, så skrivningen til udklipsholderen kan blive
+// blokeret uden fejlbesked. Samme fælde som MobilePay-knappen faldt i.
+//
+// Så stod der at linket var kopieret, mens udklipsholderen var tom, og den
+// eneste udvej var at markere teksten i hånden.
+//
+// Nu er kopieringen en KNAP. Den kører inde i tryk-handleren, hvor
+// aktiveringen er frisk, og den siger hvad der faktisk skete.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Viser invitationslinket med en kopiér-knap.
+Future<void> visInvitationsLink(
+  BuildContext context, {
+  required String link,
+  required String hold,
+}) async {
+  // Tilstanden skal stå UDEN for builderen. Inde i den ville den blive
+  // nulstillet ved hver gentegning — og setLokal udløser netop en
+  // gentegning, så knappen aldrig ville nå at skifte til "Kopieret".
+  var kopieret = false;
+
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLokal) {
+        Future<void> kopier() async {
+          try {
+            await Clipboard.setData(ClipboardData(text: link));
+            setLokal(() => kopieret = true);
+          } catch (e) {
+            if (ctx.mounted) {
+              _snack(ctx, 'Kunne ikke kopiere — markér linket i stedet', _gold);
+            }
+          }
+        }
+
+        return AlertDialog(
+          backgroundColor: _surfaceDark,
+          title: Text('Invitation til $hold',
+              style: _body(size: 16, weight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                  'Send linket til spilleren. Det giver adgang til at oprette '
+                  'en bruger på $hold, og det virker ÉN gang — bliver det delt '
+                  'videre, kan nummer to ikke bruge det.',
+                  style: _body(size: 13, color: _textSecondary, height: 1.45)),
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _surfaceElevated,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _borderSubtle),
+                ),
+                // Selectable, så linket også kan tages i hånden hvis
+                // udklipsholderen skulle drille.
+                child: SelectableText(link,
+                    style: _body(size: 11.5, color: _textSecondary)),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: kopier,
+                  icon: Icon(kopieret ? Icons.check : Icons.copy, size: 18),
+                  label: Text(kopieret ? 'Kopieret' : 'Kopiér link'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: kopieret ? _success : _neon,
+                    foregroundColor: kopieret ? _onSuccess : Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    textStyle: _body(size: 15, weight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: TextButton.styleFrom(foregroundColor: _textSecondary),
+              child: const Text('Luk'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}

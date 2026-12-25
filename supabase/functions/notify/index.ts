@@ -397,6 +397,27 @@ Deno.serve(async (req) => {
       });
       break;
     }
+    case "test": {
+      // En udtrykkelig testvej. Uden den måtte man låne en rigtig
+      // beskedtype for at prøve leveringen af — og så ville modtageren få
+      // en besked om en bøde eller en kommentar der ikke findes. En test
+      // skal sige at den er en test.
+      const ids = [
+        ...new Set(((rec._modtagere as unknown[]) ?? []).map(String).filter(
+          Boolean,
+        )),
+      ];
+      const target = await targetSubscriptions(ids);
+      if (!target) return new Response("no subscriptions", { status: 200 });
+      const tekst = (rec._tekst as string) ??
+        "Hvis du kan se denne, virker notifikationer igen.";
+      result = await sendPush("test", {
+        ...target,
+        headings: { en: "Test af notifikationer 🔧", da: "Test af notifikationer 🔧" },
+        contents: { en: tekst, da: tekst },
+      });
+      break;
+    }
     case "training_plan": {
       // "Send til holdet" fra Tavlens plan. Manglede helt: send_plan skrev
       // kun til klokken inde i appen, og funktionen her havde ingen case,

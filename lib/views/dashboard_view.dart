@@ -1426,30 +1426,12 @@ class _MembersAdminViewState extends State<_MembersAdminView> {
           .select('token')
           .single();
       final link = '$_passwordResetRedirect/?invite=${row['token']}';
-      await Clipboard.setData(ClipboardData(text: link));
       if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('Invitation til ${_groupName(gid)}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Linket er kopieret. Send det til spilleren — det '
-                  'virker ÉN gang og sætter dem på holdet.'),
-              const SizedBox(height: 12),
-              SelectableText(link,
-                  style: _body(size: 12, color: _textSecondary)),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Luk')),
-          ],
-        ),
-      );
+      // Ingen kopiering her: efter await'et ovenfor har browseren mistet
+      // brugerens aktivering, og skrivningen til udklipsholderen kan blive
+      // blokeret uden fejl. Dialogen har en knap, der kopierer på et frisk
+      // tryk.
+      await visInvitationsLink(context, link: link, hold: _groupName(gid));
     } on PostgrestException catch (e) {
       if (mounted) _snack(context, e.message, _danger);
     }
